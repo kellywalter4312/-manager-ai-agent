@@ -122,7 +122,10 @@ class TestTheSurfaces:
         page = (REPO / "ui" / "index.html").read_text(encoding="utf-8")
         assert 'if(kind === "live")' in page and 'script.src = "live.js"' in page
         renderer = (REPO / "ui" / "live_view.js").read_text(encoding="utf-8")
-        assert "window.AlfredLive" in renderer and "fetch(`${base}live/" in renderer
+        assert "window.LiveViews" in renderer and "fetch(`${base}live/" in renderer
+        # The served page is a static file that reads which view from its address.
+        served = (REPO / "ui" / "live.html").read_text(encoding="utf-8")
+        assert "../live.js" in served and "location.pathname" in served and "LiveViews.watch(viewId" in served
 
     def test_routes_serve_json_page_renderer_and_index(self, tmp_path):
         from scripts.serve_ui import LiveSystem, route
@@ -135,10 +138,12 @@ class TestTheSurfaces:
         status, body, ctype = route("/live/cold.json", live)
         assert status == 200 and json.loads(body)["widgets"][0]["value"] == -18.5 and json.loads(body)["refresh_seconds"] == 3
         status, body, ctype = route("/live/cold", live)
-        assert status == 200 and b'data-live-view="cold"' in body and b"../live.js" in body
+        assert status == 200 and ctype.startswith("text/html") and body == (REPO / "ui" / "live.html").read_bytes()
         status, body, ctype = route("/live.js", live)
         assert status == 200 and ctype.startswith("text/javascript")
-        assert b"Cold store" in route("/live/", live)[1]
+        assert route("/live/", live)[1] == (REPO / "ui" / "live.html").read_bytes()
+        listed = json.loads(route("/live.json", live)[1])["views"]
+        assert [(v["view_id"], v["title"]) for v in listed] == [("cold", "Cold store")]
         assert route("/live/unknown.json", live)[0] == 404
         assert route("/live/look/nothing.png", live)[0] == 404
 

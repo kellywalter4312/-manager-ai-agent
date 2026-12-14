@@ -51,6 +51,7 @@ import scripts.control_center as control_center_module
 from scripts.control_center import build, run_command, run_provider_command
 from scripts.exchange import exchange
 from scripts.serve_ui import LiveSystem, route_environment
+from conftest import needs_local_files, KOKORO_FILES
 
 
 def real_system(**overrides):
@@ -244,6 +245,7 @@ class TestEnvironmentHttpRoute:
 
 
 class TestHalfBrainAcrossOldAndNewCapabilities:
+    @needs_local_files(*KOKORO_FILES)
     def test_deterministic_capabilities_still_work_with_no_brain_configured(self, tmp_path):
         pytest.importorskip(
             "kokoro_onnx",

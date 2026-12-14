@@ -120,6 +120,7 @@ class TranslationOutputTool(Tool):
         return json.dumps({
             "source_title": artifact.latest.title, "source_language": media.source_language,
             "target_language": media.target_language, "route": list(media.route),
-            "lines": [{"start": l.start_seconds, "end": l.end_seconds, "heard": l.heard, "text": l.text} for l in media.lines],
+            "lines": [{"start": l.start_seconds, "end": l.end_seconds, "heard": l.heard, "text": l.text,
+                       **({"speaker": l.speaker} if l.speaker else {})} for l in media.lines],
             "outputs": results,
         })

@@ -13,12 +13,15 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from src.agents.tools.tool import Tool, ToolSpec
+from src.agents.tools.tool import Tool, ToolSpec, operation_changes_state
 from src.services.capture.pipeline import CaptureLedger, capture_step, day_summaries, summarise_day
 from src.services.capture.policy import CapturePolicy
 
 CAPTURE_TOOL = "capture"
 _OPERATIONS = ("policy", "consent", "pause", "resume", "retention", "redact", "status", "process", "summaries", "day")
+# Audit D3 (2026-12-14): the operations that only read. Asking what exists is
+# never recorded as a consequential action; every other operation may change state.
+_READS = frozenset({"policy", "status", "summaries", "day"})
 
 
 class CaptureTool(Tool):
@@ -35,6 +38,9 @@ class CaptureTool(Tool):
             schema={"operation": str},
             optional={"content": str},
         )
+
+    def changes_state(self, arguments) -> bool:
+        return operation_changes_state(arguments, _READS)
 
     def run(self, **arguments: str) -> str:
         operation = str(arguments.get("operation") or "").strip().lower()
@@ -73,7 +79,9 @@ class CaptureTool(Tool):
             return json.dumps({"report": capture_step(self._ecosystem, None, datetime.now(timezone.utc)) or "nothing to do"})
         if operation == "summaries":
             return json.dumps({"days": day_summaries(self._ecosystem.root)})
-        day = str(content.get("day") or datetime.now(timezone.utc).date().isoformat())
+        from src.services.capture.pipeline import capture_calendar
+
+        day = str(content.get("day") or capture_calendar(self._ecosystem).today().isoformat())
         entries = [e for e in ledger.all() if e.get("day") == day]
         kept = next((d for d in day_summaries(self._ecosystem.root) if d.get("day") == day), None)
         return json.dumps({"day": day, "captures": len(entries),

@@ -340,6 +340,7 @@ class LLMManagerBrain(ManagerBrain):
             action=BrainAction.REPORT,
             reason=completion.text,
             source=self._source(completion),
+            text=completion.text,
         )
 
     def analyze_image(self, image_bytes: bytes, prompt: str) -> BrainDecision:

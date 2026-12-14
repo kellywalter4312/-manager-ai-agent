@@ -59,6 +59,7 @@ from scripts.control_center import (  # noqa: E402
     equip_specialist,
     filtered_manager_capabilities,
 )
+from src.config.owner_state import bind_owner_state  # noqa: E402
 
 SHELL = Path(__file__).resolve().parent.parent / "ui" / "index.html"
 PLACEHOLDER = "__SNAPSHOT__"
@@ -105,6 +106,8 @@ def take_snapshot(settings: Settings) -> dict:
     dishonest reading this module's own docstring says it must not
     produce.
     """
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
     accounts = load_credential_store(DEFAULT_ACCOUNTS_PATH)
     runtime = build_runtime(
         settings,

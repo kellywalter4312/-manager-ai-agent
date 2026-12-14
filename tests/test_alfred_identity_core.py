@@ -44,6 +44,7 @@ from src.providers.default_environment_provider import DefaultEnvironmentProvide
 from src.services.identity.identity import AgentIdentity, load_identity
 from src.services.profile.loader import load_profile
 from src.services.profile.profile import UserProfile
+from conftest import needs_local_files, OWNER_PROFILE
 
 IDENTITY = load_identity("IDENTITY.md")
 
@@ -202,6 +203,7 @@ class _FakeRuntime:
 
 
 class TestUserRecognitionAndContext:
+    @needs_local_files(*OWNER_PROFILE)
     def test_a_declared_profile_is_genuinely_recognised(self):
         profile = load_profile("USER.md")
         manager = alfred(user=profile)
@@ -209,6 +211,7 @@ class TestUserRecognitionAndContext:
         assert result.payload["serving"] != "no profile configured"
         assert "skill(s)" in result.payload["serving"]
 
+    @needs_local_files(*OWNER_PROFILE)
     def test_a_task_naming_a_declared_skill_is_recognised_for_that_task(self):
         profile = load_profile("USER.md")
         skill = next(iter(profile.skills))

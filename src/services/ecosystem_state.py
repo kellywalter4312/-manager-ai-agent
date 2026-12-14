@@ -27,9 +27,12 @@ from src.services.automation.conditions import ConditionEngine, ConditionRegistr
 from src.services.automation.tick import register_tick_step
 from src.services.connections.groups import GroupRegistry
 from src.services.views.live_views import LiveViewRegistry
+from src.services.memory.day import Calendar
 from src.services.memory.sensitivity import SensitivityPolicy, retention_step
 from src.services.observations.store import Observation, ObservationStore
 from src.services.observations.watches import WatchRegistry
+from src.services.spatial.model import SpatialModel
+from src.services.interaction.spatial_input import SpatialInteraction
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +50,12 @@ class EcosystemState:
     sensitivity: SensitivityPolicy      # GM-13
     groups: GroupRegistry               # GM-15
     views: LiveViewRegistry             # GM-06
+    spatial: SpatialModel               # GM-05
+    interaction: SpatialInteraction     # GM-10
+    # Audit D6 (2026-12-14): how this installation reckons days - the same
+    # MANAGER_TIMEZONE calendar memory uses, so a capture's "day" and a
+    # memory's "today" are one day, not the host clock's and the owner's.
+    calendar: Calendar = field(default_factory=lambda: Calendar.configured("local"))
     _listeners: "list[ArrivalListener]" = field(default_factory=list, repr=False, compare=False)
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
     _memories: "list[Callable[[], Iterable[Any]]]" = field(default_factory=list, repr=False, compare=False)
@@ -150,9 +159,18 @@ def build_ecosystem_state(settings: Any) -> EcosystemState:
         sensitivity=SensitivityPolicy(root),
         groups=GroupRegistry(root),
         views=LiveViewRegistry(root),
+        spatial=SpatialModel(root),
+        interaction=SpatialInteraction(root),
+        calendar=Calendar.configured(str(getattr(settings, "timezone", "local") or "local")),
     )
     # GM-15: a condition declared on a group is tested on each of its members.
     state.engine.bind_members(state.group_entities)
+    # GM-05: every arriving position is placed - on the ground and the Earth
+    # when its source is calibrated, and in every zone that applies - and what
+    # that implies (ground_position, geo_position, zone, a zone's "inside")
+    # is observed through the same door, before conditions hear the batch, so
+    # "tell me when anything enters <zone>" is an ordinary condition.
+    state.listen(lambda batch: state.spatial.on_arrival(batch, state.observe))
     # GM-02: every condition an arriving observation could change is checked
     # the moment it lands, whichever source observed it.
     state.listen(state.engine.on_arrival)

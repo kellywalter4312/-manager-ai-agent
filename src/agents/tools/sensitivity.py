@@ -8,10 +8,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from src.agents.tools.tool import Tool, ToolSpec
+from src.agents.tools.tool import Tool, ToolSpec, operation_changes_state
 
 SENSITIVITY_TOOL = "sensitivity"
 _OPERATIONS = ("rules", "declare", "remove", "retention", "classify")
+# Audit D3 (2026-12-14): the operations that only read. Asking what exists is
+# never recorded as a consequential action; every other operation may change state.
+_READS = frozenset({"rules", "classify"})
 
 
 class SensitivityTool(Tool):
@@ -28,6 +31,9 @@ class SensitivityTool(Tool):
             schema={"operation": str},
             optional={"content": str},
         )
+
+    def changes_state(self, arguments) -> bool:
+        return operation_changes_state(arguments, _READS)
 
     def run(self, **arguments: str) -> str:
         operation = str(arguments.get("operation") or "").strip().lower()

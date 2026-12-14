@@ -234,6 +234,15 @@ class PendingConfirmation:
     ``{"connection", "operation", "params"}`` per member, every one of them
     listed in ``description`` - and a "yes" runs each through its own
     connection, exactly as a single connected action runs.
+
+    The fourth shape, for every later mechanism, never a fifth gate: a
+    consequential step a mechanism prepared - publishing an artifact to a
+    declared destination (GM-08), starting, cancelling or recovering a
+    supervised device task (GM-11) - is ``mechanism`` (the name a runner
+    registered under, ``register_confirmed_action`` in
+    ``guided_interaction.py``) plus ``payload`` (exactly what was described,
+    never re-derived from the reply). A "yes" hands the payload to that
+    runner; a "no" changes nothing.
     """
 
     operation: str
@@ -244,6 +253,8 @@ class PendingConfirmation:
     params: "dict[str, str]" = field(default_factory=dict)
     group: str = ""
     steps: "tuple[dict, ...]" = ()
+    mechanism: str = ""
+    payload: "dict" = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not str(self.operation).strip():
@@ -252,8 +263,10 @@ class PendingConfirmation:
             raise ValueError("a PendingConfirmation must have a description")
         if self.steps and not str(self.group).strip():
             raise ValueError("a PendingConfirmation with steps must name its group")
-        if not str(self.party).strip() and not str(self.connection).strip() and not self.steps:
-            raise ValueError("a PendingConfirmation must name its party, its connection or its group's steps")
+        if (not str(self.party).strip() and not str(self.connection).strip() and not self.steps
+                and not str(self.mechanism).strip()):
+            raise ValueError("a PendingConfirmation must name its party, its connection, its group's steps "
+                             "or the mechanism that runs it")
 
 
 @dataclass

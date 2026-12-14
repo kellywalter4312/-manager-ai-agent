@@ -143,13 +143,15 @@ class EvolutionState:
         return tuple(entry for entry in self.history if entry.component_id == component_id)
 
 
-def load_evolution_state(path: "Path | str" = DEFAULT_LEDGER_PATH) -> EvolutionState:
+def load_evolution_state(path: "Path | str | None" = None) -> EvolutionState:
     """A fresh state, populated from ``path`` if it exists.
 
     A missing file is not an error - a brand-new installation gets an
     honestly empty ledger and history, the same rule every other
     optional persisted store in this project already follows.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_LEDGER_PATH if path is None else path
     path = Path(path)
     if not path.exists():
         return EvolutionState()
@@ -206,12 +208,14 @@ def load_evolution_state(path: "Path | str" = DEFAULT_LEDGER_PATH) -> EvolutionS
     return EvolutionState(ledger=ledger, proposals=proposals, history=history)
 
 
-def save_evolution_state(state: EvolutionState, path: "Path | str" = DEFAULT_LEDGER_PATH) -> None:
+def save_evolution_state(state: EvolutionState, path: "Path | str | None" = None) -> None:
     """Write the whole state to ``path`` - overwriting whatever was
     there, the same "read fresh, write whole" simplicity every other
     persisted store in this project already uses; a partial write can
     never leave the file half-updated and half-stale.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_LEDGER_PATH if path is None else path
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 

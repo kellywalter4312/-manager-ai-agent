@@ -256,11 +256,14 @@ def sample(
     if watch.mode == MODE_STREAM or connection.supports_streaming(watch.operation):
         recorded: list[Observation] = []
         frames: list[StreamItem] = []
+        from src.services.automation.tick import takes_structured
+
+        structured = bool(watch.frames_to) and takes_structured(watch.frames_to)
 
         def arrive(item: StreamItem) -> bool:
-            if item.payload is not None:
+            if item.payload is not None or (structured and item.data is not None):
                 frames.append(item)
-            if item.data is not None:
+            if item.data is not None and not structured:
                 found = observations_from(
                     item.data, entity=watch.entity, source=source, observed_at=item.received_at,
                     keep=watch.keep, units=dict(watch.units), sensitivity=watch.sensitivity,

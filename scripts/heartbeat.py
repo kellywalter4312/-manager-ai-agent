@@ -66,6 +66,7 @@ from scripts.control_center import (  # noqa: E402
     filtered_manager_capabilities,
 )
 from src.utils.logging import configure_logging  # noqa: E402
+from src.config.owner_state import bind_owner_state  # noqa: E402
 
 
 def build_manager_factory(
@@ -83,6 +84,8 @@ def build_manager_factory(
     top of the wake is what makes an edit take effect on the next tick rather
     than the next restart.
     """
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
     # Everything that outlives a tick, built once by the shared composition
     # root - the same one main.py uses. A provider, a router and the brains
     # hold no per-tick state, so sharing them across ticks is free.
@@ -176,6 +179,8 @@ def build_manager_factory(
 
 
 def build_runner(settings: Settings, enabled: bool, dry_run: bool) -> HeartbeatRunner:
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
     return HeartbeatRunner(
         build_manager=build_manager_factory(settings, dry_run),
         profile_loader=lambda: load_profile(settings.profile_path),
@@ -199,6 +204,8 @@ def check_ecosystem(settings: Settings, *, clock: Callable[[], datetime] = utc_n
     additive step" reasoning ``check_proactive_events`` gives. Conditions that
     fire here are delivered by that proactive check a moment later, through
     the pipeline every other due thing uses."""
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
     from scripts.control_center import governed_adapter_versions
     from src.services.automation.tick import run_ecosystem_tick
 

@@ -103,3 +103,21 @@ class ArtifactRuntimeProvider(ABC):
         real findings and are returned as an observation. An exception here
         would mean the runtime itself is broken, not the artifact.
         """
+
+    def run_project(
+        self, *, root: str, entry: str, label: str = "", probes: "tuple[str, ...]" = (),
+        texts: "tuple[str, ...]" = (),
+    ) -> RuntimeObservation:
+        """GM-07: run a multi-file project - the directory ``root`` holding
+        every file, started at ``entry`` (a path inside it) - and report what
+        happened, including how many elements each CSS selector in ``probes``
+        matched (``observations["probe:<selector>"]``) and whether each of
+        ``texts`` was shown (``observations["text:<words>"]``).
+
+        Additive: an engine that only runs single documents keeps working and
+        says so here, honestly, rather than running one file of the project
+        and calling the project verified."""
+        return RuntimeObservation(
+            ran=False,
+            detail=f"the '{self.name}' runtime runs single documents only - it cannot run a multi-file project",
+        )

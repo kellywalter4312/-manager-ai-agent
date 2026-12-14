@@ -29,6 +29,7 @@ from src.providers.media.video_clipping import FFmpegVideoClipper, NullVideoClip
 from src.services.artifacts.models import AudioContent, VideoContent
 from src.services.artifacts.registration import register_new_artifact
 from src.services.artifacts.store import ArtifactError, ArtifactStore
+from conftest import needs_local_files, KOKORO_FILES
 
 
 def _real_video_bytes(seconds: float = 4.0) -> bytes:
@@ -405,6 +406,7 @@ class TestFullSystemMediaArtifactIntegration:
         assert artifacts[0].type == "image"
         assert artifacts[0].owner_agent == runtime.identity.name
 
+    @needs_local_files(*KOKORO_FILES)
     def test_multi_step_production_chain_produces_linked_artifacts(self, tmp_path):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         from src.core.contracts import Task
@@ -453,6 +455,7 @@ class TestFullSystemMediaArtifactIntegration:
         assert "[image]" in listing
         assert "delivery=download" in listing
 
+    @needs_local_files(*KOKORO_FILES)
     def test_control_center_and_snapshot_both_show_the_real_derivation_chain(self, tmp_path):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         """The full narrate -> illustrate -> compose -> clip chain,
@@ -515,6 +518,7 @@ class TestFullSystemMediaArtifactIntegration:
         assert entry["delivery"] == ["download"]
         assert "png" in entry["renditions"]
 
+    @needs_local_files(*KOKORO_FILES)
     def test_a_real_video_artifact_is_served_with_the_correct_content_type(self, tmp_path):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         import re
@@ -559,6 +563,7 @@ class TestUIRendersVideoAndAudioArtifacts:
                 continue
         return None
 
+    @needs_local_files(*KOKORO_FILES)
     def test_a_real_video_artifact_renders_as_a_real_video_player(self, tmp_path):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         import re

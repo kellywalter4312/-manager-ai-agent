@@ -181,6 +181,14 @@ def exchange(
     if policy is not None:
         level = policy.classify(request, explicit=level)
     words = without_markers(request) if requested_level(request) else request
+    # GM-10: something pointed at or looked at a moment ago is what "this" or
+    # "that" means - the capabilities see it named; the room keeps the
+    # person's own words.
+    from src.manager.ecosystem_capabilities import bound_ecosystem
+
+    interaction = getattr(bound_ecosystem(), "interaction", None)
+    if interaction is not None:
+        words = interaction.resolve_deixis(words)
     with requested_sensitivity(level):
         return _exchange(
             channel, conversation, words, said=request, level=level, addressed=addressed, speak=speak,
@@ -394,8 +402,10 @@ def _exchange(
     # both double-counted every real send/call and claimed one had happened
     # before the person had answered. The answering "yes" reaches the real
     # tool and is recorded then, exactly once, with its true outcome.
+    # Audit D3 (2026-12-14): nor is a turn whose tools all declared that they
+    # only read - "what gestures do you understand?" asks, it changes nothing.
     if (action_log_path is not None and turn.capability in CONSEQUENTIAL_CAPABILITIES
-            and not turn.awaiting_confirmation):
+            and not turn.awaiting_confirmation and not getattr(turn, "read_only", False)):
         record_action(
             ActionLogEntry(
                 timestamp=audit_utc_now().isoformat(),

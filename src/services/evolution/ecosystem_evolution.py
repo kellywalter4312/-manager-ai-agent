@@ -107,8 +107,13 @@ class StepResult:
     state: EvolutionState
 
 
-def _context(settings, *, accounts_path=DEFAULT_ACCOUNTS_PATH, config_path=DEFAULT_CONFIG_PATH,
-             staging_dir=DEFAULT_STAGING_DIR, backups_dir=DEFAULT_BACKUPS_DIR) -> HandlerContext:
+def _context(settings, *, accounts_path=None, config_path=None,
+             staging_dir=None, backups_dir=None) -> HandlerContext:
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    accounts_path = DEFAULT_ACCOUNTS_PATH if accounts_path is None else accounts_path
+    config_path = DEFAULT_CONFIG_PATH if config_path is None else config_path
+    staging_dir = DEFAULT_STAGING_DIR if staging_dir is None else staging_dir
+    backups_dir = DEFAULT_BACKUPS_DIR if backups_dir is None else backups_dir
     return HandlerContext(
         settings=settings, accounts_path=accounts_path, config_path=config_path,
         staging_dir=staging_dir, backups_dir=backups_dir,
@@ -203,7 +208,7 @@ def reconcile(
     component_id: str,
     real_version: "str | None",
     approved: bool,
-    ledger_path=DEFAULT_LEDGER_PATH,
+    ledger_path=None,
 ) -> StepResult:
     """RECONCILE: make the ledger's record of ``component_id`` say what is
     really installed - the record only, never the component.
@@ -214,6 +219,8 @@ def reconcile(
     nothing by that id is installed (a record cannot be pointed at nothing),
     when the record already matches, and without explicit approval. A
     reconciliation is recorded in the history like every other governed step."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    ledger_path = DEFAULT_LEDGER_PATH if ledger_path is None else ledger_path
     recorded = state.ledger.version_of(component_id)
     if recorded is None:
         return StepResult(False, f"the ledger holds no record of '{component_id}' to reconcile", None, state)
@@ -258,7 +265,7 @@ def propose(
     risk_level: RiskLevel = RiskLevel.LOW,
     dependencies: tuple[str, ...] = (),
     proposal_id: "str | None" = None,
-    ledger_path=DEFAULT_LEDGER_PATH,
+    ledger_path=None,
     requires: "dict[str, str] | None" = None,
     provenance: str = "",
 ) -> StepResult:
@@ -271,6 +278,8 @@ def propose(
     still refused honestly, never silently accepted only to fail later
     at apply.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    ledger_path = DEFAULT_LEDGER_PATH if ledger_path is None else ledger_path
     handler = handler_for(component_id)
     if handler is None:
         return StepResult(
@@ -326,8 +335,8 @@ def propose_identity_content(
     expected_benefit: str,
     risk_level: RiskLevel = RiskLevel.LOW,
     proposal_id: "str | None" = None,
-    ledger_path=DEFAULT_LEDGER_PATH,
-    staging_dir=DEFAULT_STAGING_DIR,
+    ledger_path=None,
+    staging_dir=None,
 ) -> StepResult:
     """The specialist/Alfred-identity-specific proposal path: free-form
     markdown prose has nowhere safe to live inside ``EvolutionProposal``'s
@@ -347,6 +356,9 @@ def propose_identity_content(
     "the bytes are the fact" discipline ``inventory._file_version``
     already holds itself to.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    ledger_path = DEFAULT_LEDGER_PATH if ledger_path is None else ledger_path
+    staging_dir = DEFAULT_STAGING_DIR if staging_dir is None else staging_dir
     import hashlib
 
     from src.services.evolution.inventory import is_manager_component
@@ -433,11 +445,11 @@ def run(
     proposal_id: str,
     approved: bool,
     settings,
-    ledger_path=DEFAULT_LEDGER_PATH,
-    accounts_path=DEFAULT_ACCOUNTS_PATH,
-    config_path=DEFAULT_CONFIG_PATH,
-    staging_dir=DEFAULT_STAGING_DIR,
-    backups_dir=DEFAULT_BACKUPS_DIR,
+    ledger_path=None,
+    accounts_path=None,
+    config_path=None,
+    staging_dir=None,
+    backups_dir=None,
 ) -> StepResult:
     """The fast path: EVALUATE -> APPROVE -> APPLY (whichever real
     handler owns this target) -> VERIFY -> ACTIVATE, in one governed
@@ -458,6 +470,12 @@ def run(
 
     Stops, honestly, at the first stage that does not succeed.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    ledger_path = DEFAULT_LEDGER_PATH if ledger_path is None else ledger_path
+    accounts_path = DEFAULT_ACCOUNTS_PATH if accounts_path is None else accounts_path
+    config_path = DEFAULT_CONFIG_PATH if config_path is None else config_path
+    staging_dir = DEFAULT_STAGING_DIR if staging_dir is None else staging_dir
+    backups_dir = DEFAULT_BACKUPS_DIR if backups_dir is None else backups_dir
     proposal = state.proposal(proposal_id)
     if proposal is None:
         return StepResult(False, f"no such proposal '{proposal_id}'", None, state)
@@ -573,11 +591,11 @@ def rollback(
     proposal_id: str,
     approved: bool,
     settings,
-    ledger_path=DEFAULT_LEDGER_PATH,
-    accounts_path=DEFAULT_ACCOUNTS_PATH,
-    config_path=DEFAULT_CONFIG_PATH,
-    staging_dir=DEFAULT_STAGING_DIR,
-    backups_dir=DEFAULT_BACKUPS_DIR,
+    ledger_path=None,
+    accounts_path=None,
+    config_path=None,
+    staging_dir=None,
+    backups_dir=None,
 ) -> StepResult:
     """ROLLBACK: only for an ACTIVE proposal, only with explicit
     approval - reverses both the ledger's own bookkeeping
@@ -592,6 +610,12 @@ def rollback(
     rollback that did not land leaves the proposal ACTIVE, says what the
     real state is, and changes no record to claim otherwise.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    ledger_path = DEFAULT_LEDGER_PATH if ledger_path is None else ledger_path
+    accounts_path = DEFAULT_ACCOUNTS_PATH if accounts_path is None else accounts_path
+    config_path = DEFAULT_CONFIG_PATH if config_path is None else config_path
+    staging_dir = DEFAULT_STAGING_DIR if staging_dir is None else staging_dir
+    backups_dir = DEFAULT_BACKUPS_DIR if backups_dir is None else backups_dir
     proposal = state.proposal(proposal_id)
     if proposal is None:
         return StepResult(False, f"no such proposal '{proposal_id}'", None, state)
@@ -651,15 +675,20 @@ def plan(
     *,
     proposal_id: str,
     settings,
-    accounts_path=DEFAULT_ACCOUNTS_PATH,
-    config_path=DEFAULT_CONFIG_PATH,
-    staging_dir=DEFAULT_STAGING_DIR,
-    backups_dir=DEFAULT_BACKUPS_DIR,
+    accounts_path=None,
+    config_path=None,
+    staging_dir=None,
+    backups_dir=None,
 ) -> "EvolutionPlan | None":
     """PLAN: ``src.evolution.plan_proposal`` with the facts only the real
     ecosystem knows - whether a handler owns the target, whether it can roll
     back, and the target's real current state. Reads; never writes, never
     applies, never records history."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    accounts_path = DEFAULT_ACCOUNTS_PATH if accounts_path is None else accounts_path
+    config_path = DEFAULT_CONFIG_PATH if config_path is None else config_path
+    staging_dir = DEFAULT_STAGING_DIR if staging_dir is None else staging_dir
+    backups_dir = DEFAULT_BACKUPS_DIR if backups_dir is None else backups_dir
     proposal = state.proposal(proposal_id)
     if proposal is None:
         return None

@@ -63,6 +63,10 @@ detailed section is authoritative and this one is stale and must be
 corrected to match it — the same rule the document's own opening
 paragraph already states for itself versus the code.
 
+*(Correction, 2026-12-14: the count below is historical. The current count
+and every current state are in `REQUIREMENT_LEDGER.md` - on this branch,
+section P11V; see also §56.)*
+
 **Current, accurate test count: 7785 passed, both fixed-order and
 randomised-order, at HEAD `0bca94a` (2026-09-15), working tree clean.**
 This line and the header above were both stale as of 2026-09-16 (the
@@ -181,6 +185,10 @@ required (§8 item 12). OpenAI/xAI/Grok providers not existing in
 test_a_new_compatible_provider_can_be_registered_without_touching_brain_code`
 proves the registration mechanism works generically; shipping a specific
 additional vendor is a future idea (0.10), not a missing requirement.
+
+*(Correction, 2026-12-14: superseded - `openai` and `xai` were later
+implemented in `src/providers/factory.py` beside `anthropic`, `local` and
+`null`. None of the three vendors has ever answered here: CREDENTIAL BLOCKED.)*
 
 ### 0.8 Decisions that must remain stable
 
@@ -13491,3 +13499,127 @@ which is the evidence behind P11Z-11's disposition. Production `data/` was
 identical by md5 across every run; since this pass began, the tree differs only
 in the ledger, this document and the four files the governed commands wrote.
 
+
+
+---
+
+## 56. Audit, repair, integration and verification (2026-12-14, branch `gm-mechanisms-wip`)
+
+*(§55, the 2026-10-02 handoff, lives on `main`; this branch was cut before it.
+The row-level record of this section is `REQUIREMENT_LEDGER.md` P11V.)*
+
+### 56.1 Why
+
+A read-only whole-ecosystem audit of this branch's tree - repository state,
+the request lifecycle from page to persistence, every subsystem, the full
+suite on an isolated copy and runtime runs at the CLI door - found eight
+defects and records that claimed more than their evidence. The owner
+authorised repair without redesign, preserving all work, committing nothing.
+
+### 56.2 What changed, and the one general idea behind each
+
+- **Entry points define everything before they run (D1).** `serve_ui.py`'s
+  `_say_through_door` sat below the `__main__` guard; started as a script, the
+  server never reached it. Pinned for every entry point by an AST test.
+- **A clip range stands on its own (D2).** The range pattern now requires
+  that a range's first number not continue a word, path, date or timecode and
+  its last not run on into digits or separators. Reading ranges
+  (`clip_ranges`) never raises; an impossible range is answered, not thrown.
+- **A tool says whether it changes anything (D3).** `Tool.changes_state` -
+  True unless a tool declares otherwise; operation-dispatching tools name
+  their reads (`operation_changes_state`). `ToolSet.invoke`, the one boundary
+  every call crosses, counts each turn's calls (`counting_tool_use`, a
+  context variable, so a background tick is never mixed in);
+  `ConversationTurn.read_only` is positive evidence that every call only
+  read; the durable action log skips such turns. No capability names a rule.
+- **A refusal says what it found, by source (D4).**
+  `KnowledgeEvidence.describe_held()`; "found nothing" is `NothingFound`
+  (a `RuntimeError`), logged as an ordinary outcome.
+- **Modes are reported as they are (D5).** HALF BRAIN, LOCAL MODEL and FULL
+  BRAIN were already distinct in `cognition.py`; the trail now reports the
+  mode after the work, and "needs model reasoning" means
+  `has_model_reasoning`, with LOCAL MODEL named as a small local model. The
+  narrator stays FULL BRAIN only by decision (rewording an event is not worth
+  20-170 s of a small CPU model).
+- **One calendar (D6).** The ecosystem carries the `Settings.timezone`
+  calendar memory already uses; capture reads its days from it.
+- **The served door has an access gate (D7).** `src/services/access/door.py`
+  holds no HTTP machinery; `serve_ui.py` asks it before reading a body or
+  routing. Owner: an access code printed once by the server, stored as a
+  salted PBKDF2 hash under `Settings.access_path`, exchanged at `POST
+  /session` (throttled) for an in-process session - HttpOnly, SameSite=Strict,
+  Secure under `--https`, idle- and age-limited - whose request token the page
+  reads from `GET /session` and sends as `X-Door-CSRF` on every write (one
+  fetch wrapper in `ui/index.html`). Every request: Host on the allowlist (no
+  DNS rebinding); a POST body only as `application/json` (no cross-site
+  "simple" request); Origin, when present, this server's own, and a signed-in
+  write must carry one. Devices: bearer tokens scoped by an open table
+  (`input` = `POST /input` only; `anchors`; `views`), issued and revoked with
+  the audited Control Center verb `access`. `LiveServer` still holds exactly
+  one attribute; the gate rides on the handler class (`guarded_handler`), and
+  a bare handler refuses everything. Every response is unframeable and
+  unsniffable. The confirmation gate is reached only through writes, so no
+  other origin, no unauthenticated client and no input-only device can answer
+  it.
+- **The suite cannot touch the owner (D8).** The write guard covers the
+  owner's working tree as well as `data/`, and every write API; any
+  key-shaped environment variable is scrubbed; tests that need the owner's
+  gitignored files skip, saying so, when they are absent; tests that must
+  change a working tree use their own repository or a copy.
+- **The page reaches what the terminal reaches (integration).** The served
+  console accepts the GM verbs (writes behind its confirmation token); a
+  project artifact opens at the path the snapshot names.
+
+### 56.3 Verified, and not
+
+Full suite on a copy without the owner's local files: 8943 passed, 41
+skipped, 0 failed. Runtime: the real served process with a real local HTTP
+device and real headless Edge (sign-in, token, refusals, the gate, device
+scopes, GM verbs from the page); Half Brain and LOCAL MODEL at the CLI door.
+Not verified: FULL BRAIN (no funded vendor key), any physical device, a
+public deployment, multi-user identity (Phase 13, not started). Found and not
+repaired: P11V-N1..N7. Phase order unchanged: 11 (this branch's closure:
+commit, merge decision) -> 13 -> 14 -> 15 -> 12 last.
+
+
+---
+
+## 57. Phase 11 closure findings repaired: N1-N4 and P11X-05 (2026-12-14, branch `gm-mechanisms-wip`)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P11W. A verified backup of the
+whole working tree preceded every change.)*
+
+### 57.1 The general idea behind each repair
+
+- **A copied instruction is not an answer (N1).** The objective schema's own
+  field hints are known to the echo guard whole, not only trimmed; and when a
+  pursuit falls back, the result returned is never a later step that shares
+  nothing with the objective or with what earlier steps produced. The loop's
+  contract - composed steps run, bounded, governed per step - is unchanged.
+- **Capabilities say what they need (N2).** `src/manager/capability_needs.py`
+  is the one declared record: tools, model reasoning (required / deepens /
+  either-or with an engine) and engines beyond the model, for every registered
+  capability - enforced by a test that reads the tools out of each handler.
+  "What can you do?" evaluates it against the live system the Manager holds
+  (granted tools, verified brain mode, enabled set, configured engines), so
+  the answer is a fact about this installation now.
+- **What a machine can do exactly, it does (N3).** Arithmetic is a closed,
+  whitelisted `ast` evaluation over exact fractions with bounded size -
+  no model, no `eval`, the same answer in every brain mode.
+- **Monitored is a fact, not a guess (N4).** The condition capability answers
+  questions about monitoring from the watches and conditions that exist, and
+  a measured condition about something unknown is told so plainly.
+- **Owner state comes from Settings (P11X-05).** Ten Settings fields carry the
+  locations that were module defaults; `src/config/owner_state.py` is the one
+  map from field to every module that holds a copy, bound at each entry point
+  only when not the default (existing installations unchanged), including the
+  `__main__` copy of a running script. The owning modules read their location
+  when called. Not done: owner-state writes audited by default.
+
+### 57.2 Verified
+
+Full suite on a copy without the owner's local files: 8998 passed, 41 skipped,
+0 failed. Runtime: the served page with every owner-state location moved by
+`MANAGER_*` (20/20 checks, real headless Edge, persistence across a restart),
+the CLI as a script (moved and default locations), and N1 with the real local
+model (4/4). Production `data/` untouched.

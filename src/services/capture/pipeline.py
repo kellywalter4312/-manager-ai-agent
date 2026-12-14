@@ -142,8 +142,21 @@ def _keywords(texts: Iterable[str], limit: int = 8) -> "list[str]":
     return [w for w, n in counts.most_common(limit) if n >= 2] or [w for w, _n in counts.most_common(min(limit, 4))]
 
 
-def _day_of(artifact: Any) -> str:
-    return artifact.latest.created_at.astimezone(timezone.utc).date().isoformat()
+def _day_of(artifact: Any, ecosystem: Any = None) -> str:
+    # The person's day, not UTC's: "summarise my day" means the day they lived -
+    # reckoned by the configured calendar (MANAGER_TIMEZONE), never the host's
+    # own clock zone (audit D6, 2026-12-14).
+    return capture_calendar(ecosystem).local_date(artifact.latest.created_at).isoformat()
+
+
+def capture_calendar(ecosystem: Any):
+    """The calendar capture reckons days by: the ecosystem's own (built from
+    Settings.timezone), or the machine's local time for an ecosystem built
+    without one - the behaviour before the calendar was carried."""
+    from src.services.memory.day import Calendar
+
+    calendar = getattr(ecosystem, "calendar", None)
+    return calendar if calendar is not None else Calendar.configured("local")
 
 
 def understand(artifact: Any, ecosystem: Any, *, now: datetime) -> dict:
@@ -157,7 +170,7 @@ def understand(artifact: Any, ecosystem: Any, *, now: datetime) -> dict:
     kind = capture_kind(artifact) or "audio"
     title = artifact.latest.title
     entry = {"artifact_id": artifact.artifact_id, "kind": kind, "owner": artifact.owner_agent, "title": title,
-             "day": _day_of(artifact), "at": now.isoformat()}
+             "day": _day_of(artifact, ecosystem), "at": now.isoformat()}
     media = _media(artifact)
     if media is None:
         return {**entry, "status": "failed", "detail": "its media file is gone"}
@@ -165,6 +178,11 @@ def understand(artifact: Any, ecosystem: Any, *, now: datetime) -> dict:
     transcriber = ecosystem.provider("transcriber")
     if transcriber is None:
         return {**entry, "status": "waiting", "detail": "no hearing engine is bound to this process"}
+    if str(getattr(transcriber, "name", "")).lower() == "null":
+        # Waiting, not failed: the moment the owner chooses a hearing engine
+        # (a live rebind binds it here), the next tick understands it.
+        return {**entry, "status": "waiting",
+                "detail": "no hearing engine is configured (video_understanding is null) - it waits for one"}
     try:
         text, heard = _hear(transcriber, data, fmt, kind)
     except Exception as exc:  # noqa: BLE001 - every reason is reported, never a made-up transcript
@@ -212,7 +230,45 @@ def understand(artifact: Any, ecosystem: Any, *, now: datetime) -> dict:
         )
         verdict = retain(record)
         entry["memory"] = "kept" if getattr(verdict, "allowed", False) else f"refused: {getattr(verdict, 'reason', '')}"
+        entry["reference"] = _mark_understood(ecosystem, artifact, kind, entry, retain)
     return entry
+
+
+def _mark_understood(ecosystem: Any, artifact: Any, kind: str, entry: dict, retain: Any) -> str:
+    """The capture's own memory reference - written when it was saved, with
+    ``transcription_status: "not_available"`` - now says what is true: it was
+    understood, and where its words are. Correcting a memory stores a new
+    record that names the one it corrects (the same discipline
+    ``correct_memory`` follows); the old reference is forgotten only once the
+    new one is kept, so the capture is never left without one."""
+    from dataclasses import replace
+
+    memory_for = ecosystem.provider("memory_for")
+    memory = memory_for(artifact.owner_agent) if memory_for is not None else None
+    if memory is None:
+        return "no memory reachable"
+    from src.services.memory.audio_recording import _KIND_FACTS
+
+    memory_kind = _KIND_FACTS.get(kind, _KIND_FACTS["audio"])[0]
+    try:
+        found = memory.recall(tags=(f"{memory_kind}:{artifact.artifact_id}",), limit=5)
+    except Exception:  # noqa: BLE001 - an unreadable store leaves the reference as it was
+        return "reference unreadable"
+    references = [r for r in found if (r.context or {}).get("transcription_status") != "complete"]
+    if not references:
+        return "no reference to update"
+    old = references[0]
+    import uuid
+
+    corrected = replace(old, id=uuid.uuid4().hex[:12], context={
+        **dict(old.context or {}), "transcription_status": "complete",
+        "transcript_artifact_id": entry.get("transcript_id", ""), "corrects": old.id,
+    })
+    verdict = retain(corrected)
+    if not getattr(verdict, "allowed", False):
+        return f"reference kept as it was ({getattr(verdict, 'reason', 'refused')})"
+    memory.forget(old.id)
+    return "updated"
 
 
 def summarise_day(day: str, entries: "list[dict]", transcripts: "Mapping[str, str]") -> str:
@@ -293,7 +349,7 @@ def _summarise_finished_days(ecosystem: Any, ledger: CaptureLedger, now: datetim
     entries = ledger.all()
     summaries = DeclaredDocument(Path(ecosystem.root) / "day_summaries.json", key="days")
     done_days = {d.get("day") for d in summaries.load()}
-    today = now.astimezone(timezone.utc).date().isoformat()
+    today = capture_calendar(ecosystem).local_date(now).isoformat()
     made = []
     by_day: "dict[str, list[dict]]" = {}
     for entry in entries:
@@ -348,10 +404,22 @@ def capture_frames(watch: Any, ecosystem: Any, items: list) -> "str | None":
                  "audio/mpeg": "mp3", "video/mp4": "mp4", "video/webm": "webm"}.get(kind, "bin")
     data = b"".join(i.payload for i in pieces) if extension != "wav" else pieces[-1].payload
     content = json.dumps({"source": "device", "watch": watch.watch_id, "entity": watch.entity}).encode("utf-8")
+    owner = ecosystem.provider("capture_owner")
+    if not owner:
+        return "no agent is bound to own device captures - nothing captured"
     artifact = register_new_artifact(
-        artifacts, type="device_capture", owner_agent=ecosystem.provider("capture_owner") or "Alfred",
+        artifacts, type="device_capture", owner_agent=owner,
         title=f"{watch.entity} capture", content_bytes=content, rendition_format=extension, rendition_bytes=data,
         metadata={"content_kind": "audio" if kind.startswith("audio/") else "video", "media_type": kind,
                   "source": "device"},
     )
     return f"captured {len(pieces)} item(s) from {watch.entity} as {artifact.artifact_id}"
+
+
+# Every wake runs the pipeline (src/services/automation/tick.py), and media a
+# watch declares ``frames_to="capture"`` for becomes a capture - both through
+# the open registries, nothing in the tick knowing what a capture is.
+from src.services.automation.tick import register_frame_consumer, register_tick_step  # noqa: E402
+
+register_tick_step("capture", capture_step)
+register_frame_consumer("capture", capture_frames)

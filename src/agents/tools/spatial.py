@@ -17,13 +17,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from src.agents.tools.tool import Tool, ToolSpec
+from src.agents.tools.tool import Tool, ToolSpec, operation_changes_state
 from src.services.observations.extract import position_of
 from src.services.spatial.model import Calibration, Zone, source_of, track_measure
 
 SPATIAL_TOOL = "spatial"
 _OPERATIONS = ("calibrations", "calibrate", "remove_calibration", "zones", "zone", "remove_zone", "where",
                "measure", "distance", "zone_state", "reconstruct")
+# Audit D3 (2026-12-14): the operations that only read. Asking what exists is
+# never recorded as a consequential action; every other operation may change state.
+_READS = frozenset({"calibrations", "zones", "where", "measure", "distance", "zone_state"})
 
 
 def _points(raw) -> "tuple[tuple[float, float], ...]":
@@ -51,6 +54,9 @@ class SpatialTool(Tool):
     @property
     def _model(self):
         return self._ecosystem.spatial
+
+    def changes_state(self, arguments) -> bool:
+        return operation_changes_state(arguments, _READS)
 
     def run(self, **arguments: str) -> str:
         operation = str(arguments.get("operation") or "").strip().lower()

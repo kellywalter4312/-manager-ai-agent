@@ -190,7 +190,7 @@ class TestRoomGridTrackCountMatchesRealChildren:
         assert rows[order.index("transcript")] == "1fr"
         assert rows[order.index("presence")] == "auto"
 
-    def test_mutation_dropping_a_track_is_caught(self):
+    def test_mutation_dropping_a_track_is_caught(self, tmp_path, monkeypatch):
         """Mutation test: reproduce the exact original defect (four
         tracks for five children, 1fr misaligned onto .presence),
         confirm the tests above fail, then restore the fix."""
@@ -202,12 +202,16 @@ class TestRoomGridTrackCountMatchesRealChildren:
         )
         assert mutated != original
         try:
+            # Audit D8 (2026-12-14): the mutation goes to a copy - this test
+            # used to rewrite the owner's own ui/index.html and restore it.
+            path = tmp_path / "index.html"
             path.write_text(mutated, encoding="utf-8")
+            monkeypatch.setitem(globals(), "UI", path)
             rows = _room_css_rows()
             order = _room_direct_children_in_order()
             assert not (len(rows) == 5 and rows[order.index("transcript")] == "1fr")
         finally:
-            path.write_text(original, encoding="utf-8")
+            monkeypatch.setitem(globals(), "UI", REPO_ROOT / "ui" / "index.html")
         # Re-confirm the real file is back to the fixed, correct state.
         assert _room_css_rows() == ["auto", "auto", "auto", "1fr", "auto"]
 
@@ -238,7 +242,7 @@ class TestSpeakingWinsTheCascadeTieOverSelected:
         for selector in (".room-body.speaking .agent3d{", ".room-body.selected .agent3d{"):
             assert selector.count(".") == 3  # room-body, speaking/selected, agent3d
 
-    def test_mutation_reverting_the_order_is_caught(self):
+    def test_mutation_reverting_the_order_is_caught(self, tmp_path, monkeypatch):
         path = UI
         original = path.read_text("utf-8")
         selected_rule = ".room-body.selected .agent3d{border-color:var(--alfred);box-shadow:0 0 14px rgba(125,216,232,.28)}"
@@ -252,13 +256,17 @@ class TestSpeakingWinsTheCascadeTieOverSelected:
         mutated = without.replace(marker, marker + "\n  " + selected_rule, 1)
         assert mutated != original
         try:
+            # Audit D8 (2026-12-14): the mutation goes to a copy - this test
+            # used to rewrite the owner's own ui/index.html and restore it.
+            path = tmp_path / "index.html"
             path.write_text(mutated, encoding="utf-8")
+            monkeypatch.setitem(globals(), "UI", path)
             shell = path.read_text("utf-8")
             selected_idx = shell.index(".room-body.selected .agent3d{")
             speaking_idx = shell.index(".room-body.speaking .agent3d{")
             assert not (selected_idx < speaking_idx)
         finally:
-            path.write_text(original, encoding="utf-8")
+            monkeypatch.setitem(globals(), "UI", REPO_ROOT / "ui" / "index.html")
         shell = _shell()
         assert shell.index(".room-body.selected .agent3d{") < shell.index(
             ".room-body.speaking .agent3d{"
@@ -287,7 +295,7 @@ class TestMobileRoomBodyHeightMatchesEveryOtherMobile3DBox:
         shell = _shell()
         assert shell.count("@media (max-width:760px)") == 2
 
-    def test_mutation_removing_the_mobile_override_is_caught(self):
+    def test_mutation_removing_the_mobile_override_is_caught(self, tmp_path, monkeypatch):
         path = UI
         original = path.read_text("utf-8")
         mutated = original.replace(
@@ -297,11 +305,15 @@ class TestMobileRoomBodyHeightMatchesEveryOtherMobile3DBox:
         )
         assert mutated != original
         try:
+            # Audit D8 (2026-12-14): the mutation goes to a copy - this test
+            # used to rewrite the owner's own ui/index.html and restore it.
+            path = tmp_path / "index.html"
             path.write_text(mutated, encoding="utf-8")
+            monkeypatch.setitem(globals(), "UI", path)
             mobile = _mobile_block()
             assert ".room-body .agent3d{height:180px}" not in mobile
         finally:
-            path.write_text(original, encoding="utf-8")
+            monkeypatch.setitem(globals(), "UI", REPO_ROOT / "ui" / "index.html")
         assert ".room-body .agent3d{height:180px}" in _mobile_block()
 
 

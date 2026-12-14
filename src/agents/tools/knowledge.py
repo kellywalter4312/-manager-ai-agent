@@ -28,7 +28,7 @@ every one of those four states is describable rather than guessed at.
 
 from __future__ import annotations
 
-from src.agents.tools.tool import Tool, ToolSpec
+from src.agents.tools.tool import NothingFound, Tool, ToolSpec
 from src.providers.knowledge import KnowledgeSourceProvider
 
 
@@ -49,6 +49,10 @@ class KnowledgeLookupTool(Tool):
             ),
             schema={"query": str},
         )
+
+    def changes_state(self, arguments) -> bool:
+        """A lookup only ever reads (audit D3, 2026-12-14)."""
+        return False
 
     def run(self, **arguments: str) -> str:
         """Return the matching passages, each carrying its own provenance.
@@ -73,7 +77,7 @@ class KnowledgeLookupTool(Tool):
         query = arguments["query"]
         result = self._provider.lookup(query)
         if result.is_empty:
-            raise RuntimeError(
+            raise NothingFound(
                 f"nothing in the user's own documents matches this, according to "
                 f"'{self._provider.name}'"
             )

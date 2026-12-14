@@ -37,7 +37,7 @@ from src.services.credentials.account import CredentialStore, ProviderAccount
 DEFAULT_ACCOUNTS_PATH = Path("data") / "credentials" / "accounts.json"
 
 
-def load_credential_store(path: "Path | str" = DEFAULT_ACCOUNTS_PATH) -> CredentialStore:
+def load_credential_store(path: "Path | str | None" = None) -> CredentialStore:
     """A fresh store, populated from ``path`` if it exists.
 
     A missing file is not an error - the same "absence is not an
@@ -45,6 +45,8 @@ def load_credential_store(path: "Path | str" = DEFAULT_ACCOUNTS_PATH) -> Credent
     follows (a missing profile, a missing schedule): a brand-new
     installation gets an honestly empty store, not a crash.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_ACCOUNTS_PATH if path is None else path
     path = Path(path)
     store = CredentialStore()
     if not path.exists():
@@ -90,7 +92,7 @@ def load_credential_store(path: "Path | str" = DEFAULT_ACCOUNTS_PATH) -> Credent
     return store
 
 
-def save_credential_store(store: CredentialStore, path: "Path | str" = DEFAULT_ACCOUNTS_PATH) -> None:
+def save_credential_store(store: CredentialStore, path: "Path | str | None" = None) -> None:
     """Write every account currently in ``store``, and which one is
     active per provider, to ``path`` - overwriting whatever was there.
     The whole store is rewritten each time rather than patched, the
@@ -98,6 +100,8 @@ def save_credential_store(store: CredentialStore, path: "Path | str" = DEFAULT_A
     already uses for the identical reason: a partial write can never
     leave the file half-updated and half-stale.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_ACCOUNTS_PATH if path is None else path
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 

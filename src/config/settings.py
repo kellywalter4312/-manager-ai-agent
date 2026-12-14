@@ -290,6 +290,10 @@ class Settings:
     # recording ("motion" | "regions" | "local_vision" | "null"), chosen
     # through the Control Center category perception_provider.
     perception: str = "motion"
+    # GM-14: who spoke when in a source with several voices ("null" |
+    # "voiceprint"), chosen through the Control Center category
+    # speaker_separation_provider.
+    speaker_separation: str = "null"
     # How a due reminder reaches the person when no page is open ("null" |
     # "windows"), chosen through the Control Center category
     # desktop_notification_provider; used by the heartbeat.
@@ -355,6 +359,27 @@ class Settings:
     # (src/services/automation/tick.py). A watch's own interval still decides
     # whether it is due; this only decides how often "is anything due?" is asked.
     ecosystem_tick_seconds: str = "15"
+    # Audit D7 (2026-12-14): where the served page's access record lives - the
+    # owner's access code (only ever its salted hash) and the device tokens
+    # issued for it (only their hashes). A Settings path, like ecosystem_dir,
+    # so a harness or a test isolates it by setting one field.
+    access_path: str = "data/access/door.json"
+    # P11X-05 (closed 2026-12-14): the owner-state locations that used to be
+    # module-level defaults only. The defaults are exactly the paths every
+    # installation already writes to, so existing persistence is found where
+    # it is; setting one (MANAGER_<FIELD>) moves it, and a harness isolates
+    # all of them through Settings rather than by patching modules.
+    # src/config/owner_state.py binds them; see its docstring.
+    governed_config_path: str = "data/evolution/config.json"
+    evolution_ledger_path: str = "data/evolution/state.json"
+    accounts_path: str = "data/credentials/accounts.json"
+    services_path: str = "data/connections/services.json"
+    sites_path: str = "data/connections/sites.json"
+    action_log_path: str = "data/audit/action_log.json"
+    sessions_dir: str = "data/sessions"
+    evolution_staging_dir: str = "data/evolution/specialist_staging"
+    evolution_backups_dir: str = "data/evolution/specialist_backups"
+    tls_dir: str = "data/tls"
 
     # Multimodal workspace/artifact checkpoint: which real engine
     # ArtifactProductionTool renders a document artifact's PDF export
@@ -448,6 +473,11 @@ class Settings:
         if not perception:
             raise ValueError("Settings.perception must not be empty")
         object.__setattr__(self, "perception", perception)
+
+        speaker_separation = str(self.speaker_separation or "").strip().lower()
+        if not speaker_separation:
+            raise ValueError("Settings.speaker_separation must not be empty")
+        object.__setattr__(self, "speaker_separation", speaker_separation)
 
         whisper_model = self.whisper_model.strip()
         if not whisper_model:

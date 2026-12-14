@@ -28,7 +28,7 @@ no algorithm and grows no branch when a capability is added.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from src.agents.base_agent import BaseAgent
 from src.agents.tools.toolset import ToolSet
@@ -100,6 +100,7 @@ class ManagerSkills(BaseAgent):
         assess_governance: "Callable[[Task, Sequence[str]], GovernanceBrainVerdict] | None" = None,
         assist: "Any | None" = None,
         translate: "Any | None" = None,
+        engines: "Callable[[], Mapping[str, bool]] | None" = None,
     ) -> None:
         """``roster`` supplies the currently registered agents.
 
@@ -166,6 +167,10 @@ class ManagerSkills(BaseAgent):
         self._assist = assist
         # Universal voice translation: offline translation, bound narrowly.
         self._translate = translate
+        # P11W-N2: which engines beyond the model are really configured now
+        # (src/composition.py's capability_engines), read at the moment of
+        # asking. None: not known - "what can you do?" then says so.
+        self._engines = engines
         # Files/Documents completion: the identical bound-callable
         # narrowing ``converse`` already has, for real visual reasoning
         # over an image rather than an open-ended text answer. None by
@@ -413,6 +418,31 @@ class ManagerSkills(BaseAgent):
     def capabilities(self) -> dict[str, ManagerCapability]:
         """The handler registry this instance answers from."""
         return dict(self._capabilities)
+
+    def capability_facts(self):
+        """P11W-N2: what this Manager has right now - its granted tools, the
+        brain mode its own Brain has verified, the capabilities the owner
+        enabled and the engines really configured - for "what can you do?"."""
+        from src.manager.capability_needs import SystemFacts
+        from src.manager.cognition import assess_cognition
+
+        brain = getattr(self._converse, "__self__", None)
+        profile = assess_cognition(brain) if brain is not None else None
+        provider = getattr(brain, "_provider", None)
+        try:
+            engines = dict(self._engines()) if self._engines is not None else None
+        except Exception:  # noqa: BLE001 - an unreadable engine is "not known", never a crash
+            engines = None
+        return SystemFacts(
+            permits=self._tools.permits,
+            mode=profile.mode.label if profile is not None else "HALF BRAIN",
+            has_model=bool(profile is not None and profile.has_model_reasoning),
+            enabled=frozenset(self._capabilities),
+            engines=engines,
+            translation=self._translate is not None,
+            local_vision=getattr(self._assist, "describe_image", None) is not None,
+            vision_model=hasattr(provider, "analyze_image"),
+        )
 
     def replace_capabilities(self, capabilities: "dict[str, ManagerCapability]") -> None:
         """Answer from ``capabilities`` from the next request on - how an
@@ -882,6 +912,7 @@ class ManagerSkills(BaseAgent):
                 assess_governance=self._assess_governance,
                 assist=self._assist,
                 translate=self._translate,
+                capability_facts=self.capability_facts,
             )
         )
         # Pre-Stage-9 Campaign 10 (CON-04): a pending confirmation or

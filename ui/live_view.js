@@ -120,12 +120,12 @@
     .lv-table{width:100%;font-size:12px;border-collapse:collapse}.lv-table td{padding:2px 4px;border-top:1px solid rgba(127,127,127,.2);vertical-align:top}
     .lv-list{margin:0;padding-left:16px;font-size:12px}.lv-when{opacity:.7}.lv-chip{font-size:10px;opacity:.7}
     .lv-look{max-width:100%;border-radius:6px;display:block}`;
-  if(!document.getElementById("alfred-live-style")){
+  if(!document.getElementById("live-view-style")){
     const style = document.createElement("style");
-    style.id = "alfred-live-style";
+    style.id = "live-view-style";
     style.textContent = STYLE;
     document.head.appendChild(style);
   }
 
-  window.AlfredLive = {html, watch, paint, cached: id => latest.get(id) || null};
+  window.LiveViews = {html, watch, paint, cached: id => latest.get(id) || null};
 })();

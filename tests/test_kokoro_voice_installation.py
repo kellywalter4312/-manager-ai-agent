@@ -42,6 +42,7 @@ from src.services.identity.identity import load_identity
 from src.services.identity.voice_preference import effective_voice_for
 from scripts.control_center import build, run_command
 from scripts.exchange import exchange
+from conftest import needs_local_files, KOKORO_FILES
 
 
 class RecordingProvider(LLMProvider):
@@ -107,6 +108,7 @@ class TestGenuineEndToEndSynthesis:
     """No substitution beyond local playback - real build(), real
     exchange(speak=True), real ONNX inference, real two-voice archive."""
 
+    @needs_local_files(*KOKORO_FILES)
     def test_alfred_speaks_with_am_eric_through_the_real_production_path(self, monkeypatch):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         captured = {}
@@ -129,6 +131,7 @@ class TestGenuineEndToEndSynthesis:
 
 
 class TestPerAgentVoiceIndependenceThroughTheRealChannel:
+    @needs_local_files(*KOKORO_FILES)
     def test_alfred_and_arthur_are_synthesized_with_their_own_distinct_voice_ids(self, monkeypatch):
         calls: list[str] = []
         _install_fake_engine(monkeypatch, calls)
@@ -141,6 +144,7 @@ class TestPerAgentVoiceIndependenceThroughTheRealChannel:
         assert calls[-1] == "bm_daniel"
         assert calls == ["am_eric", "bm_daniel"]
 
+    @needs_local_files(*KOKORO_FILES)
     def test_not_silently_replaced_by_a_windows_voice(self, monkeypatch):
         """The exact requirement this turn was told to satisfy: the
         selected Kokoro voices are what is actually used, never a
@@ -233,6 +237,7 @@ class TestAvailableVoicesDiscoversTheRealLocalArchiveHonestly:
     genuine, verifiable fact about this project's own speak() call
     (always lang="en-us"), not a claim about the vendor's catalog."""
 
+    @needs_local_files(*KOKORO_FILES)
     def test_returns_every_voice_in_every_archive_this_machine_actually_has(self):
         import numpy as np
 
@@ -247,6 +252,7 @@ class TestAvailableVoicesDiscoversTheRealLocalArchiveHonestly:
         assert ids == on_disk and {"am_eric", "bm_daniel"} <= ids
         assert all(o.provider == "kokoro" for o in options)
 
+    @needs_local_files(*KOKORO_FILES)
     def test_language_accent_and_gender_come_from_kokoros_published_convention(self):
         # Whole-ecosystem campaign 2: voice, spoken language and accent are
         # separate. Kokoro's own naming convention (first letter language and
@@ -277,6 +283,7 @@ class TestExplicitOverrideResolvesToTheCorrectKokoroField:
     KokoroSpeechAdapter.speak() actually reads - not silently left in
     preferred_voice, where this engine never looks."""
 
+    @needs_local_files(*KOKORO_FILES)
     def test_an_explicit_override_by_real_kokoro_id_is_applied_to_the_correct_field(self):
         runtime, manager, channel, conversation = real_system()
         from src.services.identity.voice_preference import set_voice_preference

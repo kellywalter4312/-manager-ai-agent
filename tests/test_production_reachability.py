@@ -31,6 +31,7 @@ from src.agents.email_agent import EmailAgent
 from src.config.settings import Settings
 from src.manager.manager import ManagerAgent
 from src.services.memory.persistent import PersistentMemory
+from conftest import needs_local_files, OWNER_PROFILE
 
 JUDGEMENT = '{"verdict": "promising", "rationale": "matches the stated skills"}'
 
@@ -137,6 +138,7 @@ class TestTheInterpreterReachesProduction:
         agent = captured["agent"]
         assert captured["analyzer"] in agent._analyzers
 
+    @needs_local_files(*OWNER_PROFILE)
     def test_the_interpreter_is_actually_consulted(self, monkeypatch, capsys, tmp_path):
         """The end of the chain: the model is asked *about an opportunity*.
 
@@ -259,6 +261,7 @@ class TestTheOtherDependenciesAreReachable:
         agent = self._built(monkeypatch, capsys, tmp_path)["agent"]
         assert agent.calendar.zone is not None
 
+    @needs_local_files(*OWNER_PROFILE)
     def test_the_specialist_gets_a_profile_backed_analyzer(self, monkeypatch, capsys, tmp_path):
         analyzer = self._built(monkeypatch, capsys, tmp_path)["analyzer"]
         assert analyzer._profile is not None

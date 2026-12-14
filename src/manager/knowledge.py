@@ -159,6 +159,31 @@ class KnowledgeEvidence:
         """True when nothing was found from any consulted source."""
         return not self.notes
 
+    def describe_held(self) -> str:
+        """What was found, by where it came from - for a refusal to name.
+
+        Audit D4 (2026-12-14): a refusal used to say "I found N relevant
+        passage(s) in your own material" whatever the notes were. Personal
+        context is included even when it shares no word with the question
+        (see ``_relevant_personal_context``'s fallback), so with no documents
+        at all one unrelated remembered fact was announced as a relevant
+        passage. Only document hits are matches of the question; the rest is
+        named as what it is."""
+        documents = sum(1 for note in self.notes if note.startswith("From your own documents:"))
+        pointed = sum(1 for note in self.notes if note.startswith("From the document '"))
+        personal = sum(1 for note in self.notes if note.startswith("Personal context"))
+        parts = []
+        if documents:
+            parts.append(f"{documents} relevant passage(s) from your own documents")
+        if pointed:
+            parts.append(f"{pointed} passage(s) from the document you pointed at")
+        if personal:
+            parts.append(f"{personal} thing(s) you have told me about yourself, not necessarily related")
+        other = len(self.notes) - documents - pointed - personal
+        if other > 0:
+            parts.append(f"{other} other note(s)")
+        return ", ".join(parts)
+
     def with_settlement_note(self) -> tuple[str, ...]:
         """The notes a Brain should see, closed with the settled-knowledge
         statement. Appended only when there is evidence to qualify - a lone

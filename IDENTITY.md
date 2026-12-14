@@ -39,10 +39,14 @@ kinds of work, never subjects: there is no capability here for a football club,
 a film, a company or a war, and there must never be. The subject of a request
 is data that arrives with the task.
 
-Declaring them does not install the tools they need. Nothing in this project
-can search the web or run code yet, so those requests are answered by naming
-the missing capability rather than by guessing - see general_assistance in
-src/manager/capabilities.py.
+Declaring them does not install the tools they need. Web research is the
+`web_search` tool over the configured live-information source (Wikipedia, off
+by default), and code is saved and run in the browser artifact runtime; when a
+tool or its source is not configured, the request is answered by naming the
+missing capability rather than by guessing - see general_assistance in
+src/manager/capabilities.py. (Corrected 2026-12-14: this paragraph used to say
+nothing could search the web or run code, which stopped being true when those
+tools were installed.)
 
 The third group is general knowledge, history and study. They are kinds of
 knowing, never subjects: there is no capability here for a period, a country,

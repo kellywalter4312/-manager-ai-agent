@@ -593,6 +593,13 @@ class ConversationTurn:
     # no message was sent. The answering "yes" runs the real action and is
     # recorded then, once.
     awaiting_confirmation: bool = False
+    # Audit D3 (2026-12-14): True only when every tool this turn invoked
+    # declared that it only read (``Tool.changes_state``) - "what gestures do
+    # you understand?" through a capability that can also declare one. Read by
+    # the same one reader as ``awaiting_confirmation``: the durable action log
+    # records a consequential capability's turn only when it could have
+    # changed something. False (the default) keeps every other turn as it was.
+    read_only: bool = False
     # Phase 10: a discussion the Manager was asked to open, continue, conclude
     # or cancel - read from the payload the discussion capability writes, the
     # same honest-absence shape ``invited`` has. The capability resolves who

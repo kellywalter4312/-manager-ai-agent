@@ -118,6 +118,7 @@ from src.services.profile.profile import UserProfile
 from src.services.profile.user_knowledge import UserKnowledge
 from src.services.schedule.schedule import UserSchedule
 from src.utils.logging import get_logger
+from src.config.owner_state import bind_owner_state  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -333,6 +334,11 @@ class Runtime:
     # recording - a provider axis (Settings.perception), replaced by a live
     # rebind like every other. None only for a Runtime built by hand.
     perception: Any = None
+    # GM-14: who spoke when in a source with several voices - a provider axis
+    # (Settings.speaker_separation). The hearing engine in ``media`` is wrapped
+    # with it, so every path that hears (transcription, media translation, the
+    # capture pipeline) carries speakers. None only for a Runtime built by hand.
+    speaker_separation: Any = None
 
     # ------------------------------------------------------------------
     # Named accessors for the one specialist this project ships.
@@ -461,6 +467,8 @@ def build_runtime(
     independently authorised account a matter of passing one in here,
     never a change to Brain, Memory, Voice or any agent's own code.
     """
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
     calendar = Calendar.configured(settings.timezone)
     identity = load_identity(settings.identity_path)
     manager_account = accounts.active(settings.provider) if accounts is not None else None
@@ -606,6 +614,8 @@ def build_runtime(
 
     from src.services.ecosystem_state import build_ecosystem_state
 
+    media, separator = _with_speakers(runtime.media, settings)
+    runtime = _replace(runtime, media=media, speaker_separation=separator)
     runtime = _replace(
         runtime, translation=build_interpreter(settings, transcriber=runtime.media.transcriber),
         translation_display=TranslationDisplay(),
@@ -617,6 +627,24 @@ def build_runtime(
     return runtime
 
 
+def _with_speakers(media: Any, settings: Settings) -> "tuple[Any, Any]":
+    """GM-14: ``media`` with its hearing engine wrapped by the configured
+    speaker-separation backend - the one place speakers join hearing - and
+    that backend. With the null backend the engine hears exactly as before."""
+    from dataclasses import replace as _replace
+
+    from src.providers.speakers.contract import SpeakerLabellingTranscriber
+    from src.providers.speakers.factory import build_speaker_separation
+
+    separator = build_speaker_separation(settings)
+    transcriber = getattr(media, "transcriber", None)
+    # No separation configured: the hearing engine stays exactly the one the
+    # owner chose, unwrapped. A live switch rebuilds media and wraps it then.
+    if transcriber is None or not separator.separates or isinstance(transcriber, SpeakerLabellingTranscriber):
+        return media, separator
+    return _replace(media, transcriber=SpeakerLabellingTranscriber(transcriber, separator)), separator
+
+
 def _bind_ecosystem_providers(runtime: Runtime) -> None:
     """GM-03: the live backends the ecosystem's own mechanisms consume (the
     perception axis, for frames a watch delivers) - bound here, at start and on
@@ -626,8 +654,25 @@ def _bind_ecosystem_providers(runtime: Runtime) -> None:
     if ecosystem is None:
         return
     import src.services.perception.frames  # noqa: F401 - registers the "perception" frame consumer
+    # GM-12: registers the capture pipeline's tick step and "capture" frame consumer.
+    import src.services.capture.pipeline  # noqa: F401
+    # GM-11: registers the supervision tick step.
+    import src.services.supervision.tasks  # noqa: F401
+    # GM-10: registers the "input" frame consumer (a device streaming input events).
+    import src.services.interaction.spatial_input  # noqa: F401
+    from src.agents.tools.artifact_production import ArtifactProductionTool
 
     ecosystem.bind_provider("perception", runtime.perception)
+    # GM-12: what the capture pipeline works through - the artifact store every
+    # capture is kept in, the hearing axis (the same transcriber transcribe_media
+    # uses, replaced here on every live rebind), the one artifact tool a
+    # transcript is derived through, and who owns media a device streams (the
+    # orchestrator, whoever it is called).
+    ecosystem.bind_provider("artifacts", runtime.artifacts)
+    ecosystem.bind_provider("transcriber", getattr(getattr(runtime, "media", None), "transcriber", None))
+    ecosystem.bind_provider("artifact_tool_for", lambda owner: ArtifactProductionTool(
+        runtime.artifacts, runtime.document_renderer, runtime.media.illustrator, owner_agent=owner))
+    ecosystem.bind_provider("capture_owner", runtime.identity.name)
 
 
 def build_defined_specialist(
@@ -681,6 +726,27 @@ def register_defined_specialists(
         manager.register_agent(agent)
         added.append(agent)
     return tuple(added)
+
+
+def capability_engines(runtime: Runtime) -> "dict[str, bool]":
+    """P11W-N2: which engines beyond the model are really configured in this
+    runtime now - a backend named "null" is not one. Read by "what can you
+    do?" (``src/manager/capability_needs.py``) at the moment of asking."""
+    def real(component: Any) -> bool:
+        name = str(getattr(component, "name", "") or "")
+        return component is not None and bool(name) and name != "null"
+
+    media = getattr(runtime, "media", None)
+    connections = getattr(runtime, "connections", None)
+    names = getattr(connections, "names", ()) or ()
+    return {
+        "live_information": real(getattr(runtime, "live_info", None)),
+        "media": real(getattr(media, "narrator", None)) or real(getattr(media, "illustrator", None)),
+        "transcription": real(getattr(media, "transcriber", None)),
+        "communication": real(getattr(runtime, "communication", None)),
+        "speakers": real(getattr(runtime, "speaker_separation", None)),
+        "connection": any(str(name) != "null" for name in (names() if callable(names) else names)),
+    }
 
 
 def translate_for(runtime: Runtime) -> "Any | None":
@@ -885,6 +951,7 @@ def rebind_backends(
         video_generation_account=active(settings.video_generation),
         video_understanding_account=active(settings.video_understanding),
     )
+    media, separator = _with_speakers(media, settings)
     replacement = _replace(
         runtime,
         settings=settings,
@@ -902,7 +969,7 @@ def rebind_backends(
         document_renderer=build_document_rendering(settings),
     )
     replacement = _replace(replacement, translation=build_interpreter(settings, transcriber=media.transcriber),
-                           perception=build_perception(settings))
+                           perception=build_perception(settings), speaker_separation=separator)
     if getattr(replacement, "ecosystem", None) is not None:
         from src.manager.ecosystem_capabilities import bind_ecosystem
 
@@ -1083,6 +1150,8 @@ def build_manager(
         assist=build_local_assistant(runtime.settings),
         # Universal voice translation: offline translation, bound narrowly.
         translate=translate_for(runtime),
+        # P11W-N2: the engines really configured, read when asked.
+        engines=lambda: capability_engines(runtime),
         # Stage 12: the exact same store ManagerAgent itself uses
         # below - never a second memory.
         recall=memory_recall,
@@ -1163,6 +1232,21 @@ def build_manager(
             memory for memory in (getattr(agent, "memory", None) for agent in (manager, *manager.registry.all_agents()))
             if memory is not None
         ])
+        # GM-12: what the capture pipeline keeps goes through the owning
+        # agent's own governed retain (and its reference is corrected in that
+        # agent's own store) - looked up per use, so an agent created later is
+        # reached too.
+        def _agent_named(name: str):
+            # The orchestrator is known by its own skills' name (whatever the
+            # identity calls it); it holds the governed retain and the store.
+            skills = getattr(manager, "own_skills", None)
+            if skills is not None and getattr(skills, "name", None) == name:
+                return manager
+            return next((agent for agent in manager.registry.all_agents()
+                         if getattr(agent, "name", None) == name and hasattr(agent, "retain")), None)
+
+        runtime.ecosystem.bind_provider("retain_for", lambda name: getattr(_agent_named(name), "retain", None))
+        runtime.ecosystem.bind_provider("memory_for", lambda name: getattr(_agent_named(name), "memory", None))
         from src.core.shared_context import bind_note_screen
 
         # A note carried to another agent is screened against the owner's

@@ -344,3 +344,43 @@ def track_measure(points: "Sequence[tuple[datetime, tuple[float, float]]]", *, g
         "top_speed_mps": max(speeds) if speeds else None,
         "from": ordered[0][1], "to": ordered[-1][1],
     }
+
+
+# -- conditions over places (GM-05 -> GM-02) ----------------------------------------
+#
+# "Tell me when anything enters <zone>" / "... when <thing> leaves its zone" are
+# ordinary declared conditions: a zone's ``inside`` count rising or falling, or
+# a thing's ``zone`` changing to or from a zone. Registered into the condition
+# operator registry like every other test; the engine knows nothing of places.
+
+def _entered(current: Any, threshold: Any, context: Mapping[str, Any]) -> bool:
+    previous = context.get("previous")
+    if previous is None:
+        return False
+    try:
+        return float(current) > float(previous)
+    except (TypeError, ValueError):
+        return str(current) != str(previous) and str(current).strip().lower() not in ("", "none")
+
+
+def _left(current: Any, threshold: Any, context: Mapping[str, Any]) -> bool:
+    previous = context.get("previous")
+    if previous is None:
+        return False
+    try:
+        return float(current) < float(previous)
+    except (TypeError, ValueError):
+        return str(current) != str(previous) and str(previous).strip().lower() not in ("", "none")
+
+
+def _register_place_operators() -> None:
+    from src.services.automation.conditions import ConditionOperator, register_operator
+
+    register_operator(ConditionOperator("enters", ("enters", "goes into", "comes into", "gets into", "arrives in",
+                                                   "moves into", "anything enters", "someone enters"),
+                                        "none", _entered, "something entered"))
+    register_operator(ConditionOperator("leaves", ("leaves", "exits", "goes out of", "gets out of", "moves out of"),
+                                        "none", _left, "something left"))
+
+
+_register_place_operators()

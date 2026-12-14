@@ -192,6 +192,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    # P11X-05: owner-state locations come from Settings, before the parser
+    # takes its default accounts path (src/config/owner_state.py).
+    from src.config.owner_state import bind_owner_state
+
+    bind_owner_state(Settings.from_env())
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)

@@ -426,6 +426,18 @@ class ConditionEngine:
     def bind_members(self, members: "Callable[[str], Sequence[str] | None]") -> None:
         self._members = members
 
+    def publish(self, event: Event) -> Event:
+        """Raise an event another mechanism detected (a supervised task that
+        failed or stalled, GM-11) through the same log and the same live
+        delivery a condition's own events use - one event path, never two."""
+        self._events.append(event)
+        for subscriber in list(self._subscribers):
+            try:
+                subscriber(event)
+            except Exception:  # noqa: BLE001 - delivery never un-raises an event
+                pass
+        return event
+
     def _entities_for(self, condition: Condition) -> "list[str]":
         if self._members is not None:
             members = self._members(condition.entity)

@@ -102,12 +102,14 @@ def _unreadable_reason(path: Path) -> "tuple[dict | None, str | None]":
     return {str(k): v for k, v in values.items()}, None
 
 
-def load_governed_config(path: "Path | str" = DEFAULT_CONFIG_PATH) -> GovernedConfig:
+def load_governed_config(path: "Path | str | None" = None) -> GovernedConfig:
     """A fresh config, populated from ``path`` if it exists. A missing
     file is not an error - every real component this checkpoint governs
     this way has an honest, unconfigured default it falls back to. A file
     this code cannot read is reported (``problem``) and read as no values,
     never guessed at."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_CONFIG_PATH if path is None else path
     path = Path(path)
     if not path.exists():
         return GovernedConfig()
@@ -118,10 +120,12 @@ def load_governed_config(path: "Path | str" = DEFAULT_CONFIG_PATH) -> GovernedCo
     return GovernedConfig(values=values)
 
 
-def save_governed_config(config: GovernedConfig, path: "Path | str" = DEFAULT_CONFIG_PATH) -> None:
+def save_governed_config(config: GovernedConfig, path: "Path | str | None" = None) -> None:
     """Write the whole config to ``path`` atomically - never over a file
     this code could not read (``GovernedConfigUnreadable``), and never
     from a config that was itself read from one."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_CONFIG_PATH if path is None else path
     path = Path(path)
     if config.problem is not None:
         raise GovernedConfigUnreadable(config.problem)

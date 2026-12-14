@@ -33,6 +33,7 @@ from src.services.profile.loader import load_profile
 from src.services.profile.profile import ProfileError
 from src.services.schedule.loader import load_schedule
 from src.utils.logging import configure_logging
+from src.config.owner_state import bind_owner_state  # noqa: E402
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -63,6 +64,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     # Configuration is read once, here, and everything downstream receives it.
     # Set MANAGER_LOG_LEVEL=DEBUG to see every phase of the DATA loop.
     settings = Settings.from_env()
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
 
     # The application decides where log records go, and it decides once, here.
     # Nothing under src/ makes this choice for you.

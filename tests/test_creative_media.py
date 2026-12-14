@@ -68,6 +68,7 @@ from src.providers.media.narration import KokoroNarrationProvider, NarrationErro
 from src.providers.media.video import FFmpegVideoComposer, NullVideoComposer, VideoError, VideoScene
 from scripts.control_center import build
 from scripts.exchange import exchange
+from conftest import needs_local_files, KOKORO_FILES
 
 KOKORO_MODEL = "data/voices/kokoro/kokoro-v1.0.int8.onnx"
 KOKORO_VOICES = "data/voices/kokoro/voices.npz"
@@ -113,6 +114,7 @@ class TestNarrationProvider:
         with pytest.raises(NarrationError):
             NullNarrationProvider().synthesize("hello", "am_eric")
 
+    @needs_local_files(*KOKORO_FILES)
     def test_kokoro_produces_real_audio_of_the_right_shape(self):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         asset = KokoroNarrationProvider(KOKORO_MODEL, KOKORO_VOICES).synthesize(
@@ -132,6 +134,7 @@ class TestNarrationProvider:
         with pytest.raises(NarrationError):
             KokoroNarrationProvider(KOKORO_MODEL, KOKORO_VOICES).synthesize("", "am_eric")
 
+    @needs_local_files(*KOKORO_FILES)
     def test_different_text_produces_genuinely_different_audio(self):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         provider = KokoroNarrationProvider(KOKORO_MODEL, KOKORO_VOICES)
@@ -182,6 +185,7 @@ class TestVideoComposer:
         with pytest.raises(VideoError):
             FFmpegVideoComposer().compose([])
 
+    @needs_local_files(*KOKORO_FILES)
     def test_a_real_video_is_produced_and_independently_verified_playable(self):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         """The core practical-verification claim of this whole
@@ -209,6 +213,7 @@ class TestVideoComposer:
         # to be a video.
         assert "Invalid data" not in streams
 
+    @needs_local_files(*KOKORO_FILES)
     def test_multi_scene_composition_produces_the_correct_total_duration(self):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         narrator, illustrator, composer = real_media_stack()
@@ -240,6 +245,7 @@ class TestMediaProductionTool:
         tool = MediaProductionTool(narrator, illustrator, composer, asset_dir=tmp_path)
         return ToolSet([tool])
 
+    @needs_local_files(*KOKORO_FILES)
     def test_narrate_produces_a_real_file_on_disk(self, tmp_path):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         toolset = self._toolset(tmp_path)
@@ -260,6 +266,7 @@ class TestMediaProductionTool:
 
         assert Path(path_str).exists()
 
+    @needs_local_files(*KOKORO_FILES)
     def test_compose_reads_real_paths_from_prior_output_and_produces_a_real_video(self, tmp_path):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         toolset = self._toolset(tmp_path)
@@ -475,6 +482,7 @@ class TestProductionWiring:
         assert not turn.succeeded
         assert "no narration engine is configured" in turn.outcome.lower()
 
+    @needs_local_files(*KOKORO_FILES)
     def test_the_local_backend_is_genuinely_wired_and_works_through_exchange(self, tmp_path):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         runtime, manager, channel, conversation = real_system(
@@ -527,6 +535,7 @@ class _FakeConverseProvider(LLMProvider):
 
 
 class TestDynamicCreativeMediaObjective:
+    @needs_local_files(*KOKORO_FILES)
     def test_the_objective_loop_discovers_narrate_illustrate_compose_itself(self, tmp_path):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         """The central proof this checkpoint exists for: nothing in
@@ -608,6 +617,7 @@ class TestDynamicCreativeMediaObjective:
         assert "Video: h264" in streams
         assert "Audio: aac" in streams
 
+    @needs_local_files(*KOKORO_FILES)
     def test_a_second_unrelated_creative_objective_proves_generality(self, tmp_path):
         pytest.importorskip("kokoro_onnx", reason="kokoro_onnx not installed")
         """Section 14's own requirement, reproduced with a second,

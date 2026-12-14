@@ -99,6 +99,18 @@ def settings_for(tmp_path: Path, **overrides) -> Settings:
         knowledge_dir=str(tmp_path / "knowledge"), documents_dir=str(tmp_path / "documents"),
         state_path=str(tmp_path / "state" / "processed.json"), reports_dir=str(tmp_path / "reports"),
         ecosystem_dir=str(tmp_path / "ecosystem"), memory_dir=str(tmp_path / "memory"),
+        access_path=str(tmp_path / "access" / "door.json"),
+        # P11X-05: the same leaves isolate_owner_state patches, now carried by
+        # Settings - the build binds them, conftest restores them after.
+        governed_config_path=str(tmp_path / _LEAVES["DEFAULT_CONFIG_PATH"]),
+        evolution_ledger_path=str(tmp_path / _LEAVES["DEFAULT_LEDGER_PATH"]),
+        accounts_path=str(tmp_path / _LEAVES["DEFAULT_ACCOUNTS_PATH"]),
+        services_path=str(tmp_path / _LEAVES["DEFAULT_SERVICES_PATH"]),
+        sites_path=str(tmp_path / _LEAVES["DEFAULT_SITES_PATH"]),
+        action_log_path=str(tmp_path / _LEAVES["DEFAULT_ACTION_LOG_PATH"]),
+        sessions_dir=str(tmp_path / "sessions"),
+        evolution_staging_dir=str(tmp_path / "evolution" / "specialist_staging"),
+        evolution_backups_dir=str(tmp_path / "evolution" / "specialist_backups"),
     )
     values.update(overrides)
     return Settings.from_env(**values)

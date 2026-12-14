@@ -301,14 +301,22 @@ class TestThisIsNotASecondRouter:
         recognising an ask about what is observed, watched, raised or
         protected by its own shape (a named connection or entity plus a
         watch/threshold/history/sensitivity marker) rather than by ordinary
-        words like "watch" or "private"."""
+        words like "watch" or "private". Its later steps add seven more, each
+        recognising its own shape about something that really exists here -
+        a positioned thing or declared zone, a capture policy, a project, a
+        declared destination, a supervised task, an input binding or anchor,
+        the voices in a medium - never an ordinary word alone."""
         from src.manager.capabilities import MANAGER_CAPABILITIES
 
         claiming = sorted(c.name for c in MANAGER_CAPABILITIES.values() if c.claims)
         assert claiming == [
             "about_self",
+            # P11W-N3: an arithmetic question, by its whole shape.
+            "arithmetic",
             "calendar",
             "cancel_recording",
+            # GM-12: a request about capture as a practice, never what was said.
+            "capture_policy",
             "clip_video",
             # Pre-Stage-9 Campaign 9: coaching and translation are each
             # recognised by their own request shape.
@@ -317,6 +325,8 @@ class TestThisIsNotASecondRouter:
             "create_3d_model", "create_artifact",
             "create_diagram",
             "create_task", "current_datetime",
+            # GM-08: a publish to a declared destination, never "publish" alone.
+            "deployment",
             # Phase 10: a discussion among the room's participants, recognised
             # by a discussion word followed by a participant's name or the room
             # - never by "discuss" or "meeting" alone (conversation, calendar).
@@ -349,6 +359,8 @@ class TestThisIsNotASecondRouter:
             # shapes (a situation, a week to plan, a life question), never a topic.
             "personal_guidance",
             "personal_recurring_events",
+            # GM-07: a request about a project as an artifact (files, a named project).
+            "project_artifact",
             # Pre-Stage-9 Campaign 7: read-back is recognised by its reading
             # shape plus a kept collection, never by the word "read" alone.
             "read_back",
@@ -362,7 +374,14 @@ class TestThisIsNotASecondRouter:
             "sensitivity_rules",
             # GM-09: what can be found in a history of readings.
             "series_analysis",
-            "small_talk", "start_recording", "stop_recording", "temporal_derivation", "transcribe_media", "translate", "translate_media", "update_task", "workspace_navigation",
+            "small_talk",
+            # GM-10, GM-05, GM-14: an input binding or anchor; a spatial ask about
+            # something positioned or a declared zone; a question about voices.
+            "spatial_interaction", "spatial_model", "speaker_separation",
+            "start_recording", "stop_recording",
+            # GM-11: supervised device work on a real connection or a known task.
+            "supervised_task",
+            "temporal_derivation", "transcribe_media", "translate", "translate_media", "update_task", "workspace_navigation",
         ]
 
 

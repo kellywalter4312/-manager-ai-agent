@@ -15,6 +15,7 @@ from src.control_center.observer import ControlCenter
 from src.core.contracts import Task
 from src.services.identity.voice_preference import effective_voice_for, voice_preference_for
 from scripts.control_center import build, run_command
+from conftest import needs_local_files, KOKORO_FILES
 
 
 def real_system(**env_overrides):
@@ -217,6 +218,7 @@ class TestSnapshotReflectsTheRealEffectiveVoiceNeverAStaleDeclaredDefault:
         entry = next(a for a in data["agents"] if a["name"] == runtime.identity.name)
         assert entry["voice"]["preferred_voice"] == "Microsoft Zira Desktop"
 
+    @needs_local_files(*KOKORO_FILES)
     def test_snapshot_resolves_an_override_through_real_discovery_not_just_preferred_voice(self):
         """Requirement 7's completeness gap, closed this checkpoint: a
         real Kokoro voice id typed as an override, through the real

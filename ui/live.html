@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live views</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--ink:#15171a}
+@media (prefers-color-scheme: dark){:root{--bg:#111316;--ink:#e8eaed}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,sans-serif}
+.lv-index a{color:inherit}
+</style>
+</head>
+<body>
+<!-- GM-06: the one page every live view is served on (GET /live/<view>) and
+     the index of them all (GET /live/). Which view it shows is read from the
+     address; what the view holds is read from live/<view>.json and drawn by
+     the one renderer (live.js). Nothing here knows any view, agent or data. -->
+<main id="live-root"></main>
+<script src="../live.js"></script>
+<script>
+(function(){
+  "use strict";
+  const root = document.getElementById("live-root");
+  const parts = location.pathname.replace(/\/+$/, "").split("/");
+  const at = parts.lastIndexOf("live");
+  const viewId = at >= 0 && at < parts.length - 1 ? decodeURIComponent(parts.slice(at + 1).join("/")) : "";
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g,
+    c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  if(viewId){
+    root.dataset.liveView = viewId;
+    root.dataset.liveBase = "../";
+    window.LiveViews.watch(viewId, "../");
+    const titled = setInterval(() => {
+      const view = window.LiveViews.cached(viewId);
+      if(view && view.title){ document.title = view.title; clearInterval(titled); }
+    }, 500);
+    return;
+  }
+  fetch("../live.json", {cache: "no-store"}).then(r => r.json()).then(data => {
+    const views = data.views || [];
+    root.innerHTML = `<h1>Live views</h1><ul class="lv-index">${views.length
+      ? views.map(v => `<li><a href="../live/${esc(encodeURIComponent(v.view_id))}">${esc(v.title)}</a> - ${esc(v.describe)}</li>`).join("")
+      : "<li>none declared yet</li>"}</ul>`;
+  }).catch(() => { root.innerHTML = "<p>The server could not be reached.</p>"; });
+})();
+</script>
+</body>
+</html>

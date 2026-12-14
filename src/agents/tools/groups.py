@@ -14,12 +14,15 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from src.agents.tools.tool import Tool, ToolSpec
+from src.agents.tools.tool import Tool, ToolSpec, operation_changes_state
 from src.services.connections.groups import Group, Member
 from src.services.observations.store import is_number
 
 GROUPS_TOOL = "groups"
 _OPERATIONS = ("groups", "declare", "add", "remove_members", "remove", "resolve", "state")
+# Audit D3 (2026-12-14): the operations that only read. Asking what exists is
+# never recorded as a consequential action; every other operation may change state.
+_READS = frozenset({"groups", "resolve", "state"})
 
 
 class GroupTool(Tool):
@@ -86,6 +89,9 @@ class GroupTool(Tool):
         }
 
     # -- operations --------------------------------------------------------
+
+    def changes_state(self, arguments) -> bool:
+        return operation_changes_state(arguments, _READS)
 
     def run(self, **arguments: str) -> str:
         operation = str(arguments.get("operation") or "").strip().lower()

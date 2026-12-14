@@ -1,12 +1,116 @@
-# GM mechanisms — work in progress (branch `gm-mechanisms-wip`)
+# GM mechanisms — branch `gm-mechanisms-wip`
 
-**This branch is preserved work in progress. It is not Phase 11, it is not
-merged into `main`, and nothing on it is production verified.**
+**This branch is not merged into `main`, and nothing on it is production
+verified.** `main` stays at the verified Phase 11 state (`f8892f5` + the
+current-state documentation). Whether and when this branch merges is the
+owner's decision.
 
-Recorded 2026-10-02 during the handoff. `main` stays at the verified Phase 11
-state (`f8892f5` + current-state documentation); this branch preserves,
-unchanged, everything a session built on top of `f8892f5` on the evening of
-2026-09-30 (17:14–22:24 local), so none of it is lost.
+## 2026-12-14 (second pass) - N1-N4 and P11X-05 (read this first)
+
+A verified backup of the whole working tree was taken before any change
+(`../alfred-os-backups/20261214T184220Z_gm-mechanisms-wip_before-N1-N4-P11X05/`,
+restore and verify steps inside). Then, each with regression tests and a
+runtime check (ledger **P11W**):
+
+- **N1** - the local model's copied schema placeholder is now recognised as an
+  echo, and a later step unrelated to the objective can no longer replace a
+  correct first answer. Real local model: 4/4 pursuits kept the answer.
+- **N2** - "what can you do?" leads with all 70 capabilities: ready now, ready
+  but deeper with a model, not available (and exactly what is missing, with
+  the command that supplies it), switched off by the owner, and who may hold
+  each (every agent / grantable / only Alfred) - read from the live system.
+- **N3** - exact arithmetic with no model (`17 x 23 = 391`, percentages,
+  powers, roots, brackets; division by zero and runaway sizes refused).
+- **N4** - "tell me when the kiln goes above 900" with no kiln, "are you
+  monitoring X?", "what are you monitoring?" answered from what really exists.
+- **P11X-05** - the ten remaining owner-state locations are Settings fields
+  (`MANAGER_*`), defaults unchanged, bound at every entry point including a
+  script running as `__main__`. The "audited by default" half is still open.
+
+Full suite (copy without the owner's local files): **8998 passed, 41 skipped,
+0 failed**. Served page with owner state moved by `MANAGER_*`: 20/20, real
+Edge, persisted across a restart. Production `data/` untouched.
+
+## 2026-12-14 - audit, repair, integration and verification
+
+A whole-ecosystem audit of this tree (2026-12-14) found eight defects (D1-D8)
+and several records that claimed more than their evidence. The owner
+authorised repair the same day. Everything below is uncommitted, like the GM
+work it repairs; `REQUIREMENT_LEDGER.md` section **P11V** has the row-level
+record and `ARCHITECTURE.md` section 56 the design.
+
+**Repaired** (each with regression tests): D1 the streamed-input door defined
+after the `__main__` guard (NameError when the server runs as a script); D2
+clip boundaries read out of the digits in a file path, and a backwards range
+surfacing as a raw `ClippingError`; D3 read-only asks through a GM capability
+logged as consequential actions; D4 a Half Brain refusal calling an unrelated
+remembered fact "a relevant passage in your own material", and "nothing
+matches" logged as an ERROR with a traceback; D5 a verified local model
+reported HALF BRAIN on the turn it answered and gated out of the capability
+matrix; D6 capture days reckoned by the host clock, not `MANAGER_TIMEZONE`;
+**D7 the served page had no authentication** - it now has an access gate
+(owner access code -> HttpOnly SameSite=Strict session, CSRF token, Origin
+and Host checks, JSON-only bodies, scoped device tokens); D8 tests that wrote
+into the owner's tree, a write guard that covered only `data/` and five
+methods, an incomplete key scrub, 32 tests failing (not skipping) without the
+owner's gitignored files, and one clock-resolution flake.
+
+**Connected:** the GM mechanisms' Control Center verbs (observe, conditions,
+spatial, projects, deploy, supervise, anchors, input, capture, sensitivity,
+groups, views, analyze, listen, perceive, events, observations, access) were
+refused by the served page's console - now reachable there, writes behind the
+same confirmation token; project artifacts now open from the page at
+`/project/<id>/`.
+
+**Verified on 2026-12-14** (isolated copies; production `data/` untouched):
+- Full suite on a copy *without* the owner's local files: **8943 passed,
+  41 skipped, 0 failed** (8984 collected; 8 chunks, the 3 chunks with a
+  failure re-run after the fix). The asset-dependent files *with* the
+  owner's voice, hearing and profile files present: 292 passed, 2 skipped
+  (the local LLM was not copied). The git-state tests against the real
+  repository: 20 passed, the repository status and `.git/index` unchanged.
+- Runtime, real `scripts/serve_ui.py` process + real local HTTP device + real
+  headless Edge: 64 of 65 checks passed; the one failure was the check's own
+  wrong assumption (the page has no `<html>` tag by design; status 200 and
+  `X-Frame-Options: DENY` were correct). Sign-in, CSRF, Origin/Host/Content-
+  Type refusals, device-token scopes, the confirmation gate refusing every
+  foreign "yes" and accepting the owner's, GM verbs from the page console,
+  upload, honest 409s for speech and translation with no engine.
+- Runtime, CLI: Half Brain (remember/recall across processes, delegation,
+  clock, GM views, project create, deploy-and-verify); LOCAL MODEL (real
+  qwen2.5-1.5b): the trail reports LOCAL MODEL on the turn the model answers,
+  and the model-dependent capability rows read READY afterwards.
+
+**Corrections to the 2026-10-03 record below (kept as written):**
+- "All fifteen ... runtime verified": for GM-02, GM-03, GM-09, GM-13 and
+  GM-15 the only evidence cited is their test files - integration tests
+  through the production composition, not a run at a door. Those are
+  INTEGRATED (integration-tested). The door-level runs recorded for GM-05/06/
+  07/10/12/14 on 2026-10-03 left no artifacts in the repository; they are
+  RECORDED and were not re-run. Re-verified at a door today: GM-07 (create),
+  GM-08 (deploy + read-back verify), GM-10 (read-only ask; `POST /input` with a
+  device token), and every GM verb's listing from the page console.
+- "8929 passed, 3 skipped, 1 failed" held only on the owner's machine: on a
+  clean copy the same tree gave 49 failures (32 missing gitignored files, 7
+  needing the real `.git`, 10 from D2's path-digit defect).
+- "Full Brain was exercised with the local 1.5B model": the code reports a
+  local model as **LOCAL MODEL**, a distinct mode. **No FULL BRAIN (vendor
+  model) has ever been verified** - no funded key.
+- "Production data/ byte-identical (75 files)": 90 files today, with
+  `data/.gitkeep` and `data/credentials.json` changed 2026-10-29 17:14 and a
+  pytest run in the real tree on 2026-12-11 (14:49-15:11) - neither recorded
+  anywhere. That run is also when the room-polish tests rewrote
+  `ui/index.html` in place (they mutate a copy now).
+
+**Found, not repaired (recorded for the owner):** N1 - with the local model,
+the objective loop's second step can replace a correct first answer with the
+roster report ("explain why the sky is blue" -> the self-description), seen in
+4 of 4 runs on the repaired tree and 2 of 3 on the reconstructed pre-repair
+tree (its third run answered correctly) - so not caused by this repair;
+sampling is temperature 0.3, unseeded. N2 - "what can you do?" lists `IDENTITY.md` vocabulary, not the 69
+capabilities. N3 - Half Brain has no deterministic arithmetic. N4 - a condition
+naming nothing observed gets a generic refusal, not "nothing called X is
+watched". N5 - communication (messaging/calls) has only a `null` backend.
 
 ## Where it comes from
 
@@ -17,70 +121,62 @@ deficiencies (D-1, D-2). The owner approved their build order on 2026-09-30:
 1. D-1 + GM-01 → 2. D-2 + GM-02 → 3. GM-04 → 4. GM-13 → 5. GM-03/15 →
 6. GM-06/09 → 7. GM-05/12 → 8. GM-07/14 → 9. GM-08 → 10. GM-10/11
 
-The session worked through steps 1–6 and stopped partway through step 7.
-It updated neither REQUIREMENT_LEDGER.md nor ARCHITECTURE.md. The ledger's
-P11R rows still describe the mechanisms as measured before this work, and
-they have **not** been re-measured.
+Steps 1–6 were built on 2026-09-30 and preserved here at `84eaa0f` on
+2026-10-02 (steps 1–6 wired, GM-05/GM-12 code only, six guard failures).
+The rest of the sequence was built on 2026-10-02/03, on top of that commit.
 
-## Actual state, from the tree itself
+## Recorded state (2026-10-03) - as written then; see the 2026-12-14 corrections above
 
-| Step | Mechanism | Code | Wired into production imports | Tests | State |
-|---|---|---|---|---|---|
-| 1 | D-1 + GM-01 observation history | `src/services/observations/` (store, extract, watches), `src/agents/tools/observation.py`, `src/providers/connection.py` | yes (composition via `src/services/ecosystem_state.py`, Control Center) | `tests/test_gm01_observation_history.py` (29) | IMPLEMENTED, INTEGRATED, test-verified |
-| 2 | D-2 + GM-02 conditions → events | `src/services/automation/`, `src/manager/proactive_conditions.py`, `src/agents/tools/automation.py` | yes (composition, `scripts/heartbeat.py`, `scripts/serve_ui.py`) | `tests/test_gm02_conditions.py` (20) | IMPLEMENTED, INTEGRATED, test-verified |
-| 3 | GM-04 streaming/binary transport | `src/providers/stream_readers.py` (via `declared_connection.py`) | yes | `tests/test_gm04_streams.py` (11) | IMPLEMENTED, INTEGRATED, test-verified |
-| 4 | GM-13 sensitivity class | `src/core/sensitivity.py`, `src/services/memory/sensitivity.py`, `src/agents/tools/sensitivity.py` | yes (manager, session, shared context, observer, exchange) | `tests/test_gm13_sensitivity.py` (13) | IMPLEMENTED, INTEGRATED, test-verified |
-| 5 | GM-03 structured perception | `src/services/perception/`, `src/providers/perception/`, `src/agents/tools/perception.py` | yes (composition, registry factory, `serve_ui.py`) | `tests/test_gm03_perception.py` (24) | IMPLEMENTED, INTEGRATED, test-verified |
-| 5 | GM-15 cross-connection groups | `src/services/connections/groups.py`, `src/agents/tools/groups.py` | yes (via `ecosystem_state.py`, Control Center) | `tests/test_gm15_groups.py` (10) | IMPLEMENTED, INTEGRATED, test-verified |
-| 6 | GM-06 live data-bound views | `src/services/views/`, `src/agents/tools/live_view.py`, `ui/live_view.js` | yes (`serve_ui.py`, Control Center) | `tests/test_gm06_live_views.py` (10) | IMPLEMENTED, INTEGRATED; own tests pass, but **breaks three existing guards** (see below) |
-| 6 | GM-09 series techniques | `src/services/observations/techniques.py`, `src/core/techniques.py` | yes (evolution handlers/inventory, image techniques) | `tests/test_gm09_series_techniques.py` (15) | IMPLEMENTED, INTEGRATED, test-verified |
-| 7 | GM-05 spatial model | `src/services/spatial/` (geometry, model, reconstruct), `src/agents/tools/spatial.py` | **no**: nothing outside these files imports them | **none** | CODE PRESENT ONLY: not integrated, not tested, not verified |
-| 7 | GM-12 capture pipeline | `src/services/capture/` (pipeline, policy), `src/agents/tools/capture.py` | **no**: nothing outside these files imports them | **none** | CODE PRESENT ONLY: not integrated, not tested, not verified |
+All fifteen are implemented, integrated and runtime verified; none is
+production verified. The authoritative table, with each mechanism's owning
+boundary, doors, persistence, governance, Half Brain status and runtime
+evidence, is REQUIREMENT_LEDGER.md section P11R, "GM build state".
 
-Shared: `tests/gm_support.py` (isolates every owner-state location for the
-GM tests), `src/services/declared_store.py`, `src/services/ecosystem_state.py`,
-`src/manager/ecosystem_capabilities.py`, `src/control_center/ecosystem_commands.py`,
-plus edits to 31 tracked files (composition, settings, manager, manager skills,
-capabilities, Control Center, served UI, audit log, evolution, connections).
+| Step | Mechanism | Code (owning boundary) | Tests |
+|---|---|---|---|
+| 1 | D-1 + GM-01 observation history | `src/services/observations/`, `src/agents/tools/observation.py`, `src/providers/connection.py` | `test_gm01_observation_history.py` |
+| 2 | D-2 + GM-02 conditions → events | `src/services/automation/`, `src/manager/proactive_conditions.py` | `test_gm02_conditions.py` |
+| 3 | GM-04 streaming/binary transport | `src/providers/stream_readers.py`, `declared_connection.py` | `test_gm04_streams.py` |
+| 4 | GM-13 sensitivity class | `src/core/sensitivity.py`, `src/services/memory/sensitivity.py` | `test_gm13_sensitivity.py` |
+| 5 | GM-03 structured perception | `src/providers/perception/`, `src/services/perception/` | `test_gm03_perception.py` |
+| 5 | GM-15 cross-connection groups | `src/services/connections/groups.py` | `test_gm15_groups.py` |
+| 6 | GM-06 live data-bound views | `src/services/views/`, `ui/live_view.js`, `ui/live.html` | `test_gm06_live_views.py` |
+| 6 | GM-09 series techniques | `src/services/observations/techniques.py` | `test_gm09_series_techniques.py` |
+| 7 | GM-05 spatial model + reconstruction | `src/services/spatial/`, `src/agents/tools/spatial.py`, `model3d.surface_glb` | `test_gm05_spatial.py` |
+| 7 | GM-12 consented capture pipeline | `src/services/capture/`, `src/agents/tools/capture.py` | `test_gm12_capture.py` |
+| 8 | GM-07 multi-file project artifacts | `src/services/artifacts/projects.py`, `src/agents/tools/project.py`, `ArtifactRuntimeProvider.run_project` | `test_gm07_projects.py` |
+| 8 | GM-14 speaker separation | `src/providers/speakers/`, `src/agents/tools/speakers.py`, `src/services/speaker_names.py` | `test_gm14_speakers.py` |
+| 9 | GM-08 authorised deployment | `src/services/deployment/`, `src/agents/tools/deployment.py` | `test_gm08_deployment.py` |
+| 10 | GM-10 spatial interaction | `src/services/interaction/`, `src/agents/tools/spatial_interaction.py`, `POST /input` | `test_gm10_spatial_interaction.py` |
+| 10 | GM-11 supervised device tasks | `src/services/supervision/`, `src/agents/tools/supervision.py` | `test_gm11_supervision.py` |
 
-"Test-verified" means only that the step's own test file passes against the
-real production composition, with owner state isolated. It does **not** mean:
+Shared seams added or extended (general, never per example): one observation
+door (`EcosystemState.observe`); the open tick-step and frame-consumer
+registries; a fourth shape on the one confirmation gate
+(`PendingConfirmation.mechanism` + `payload`, runners registered by each
+mechanism); `ConditionEngine.publish` for events other mechanisms raise;
+`BrainDecision.text` (a model's composed text kept verbatim).
 
-- RUNTIME VERIFIED at a real owner door (served page, CLI) with real devices.
-  No physical device, camera or sensor stream has been driven.
-- Checked with the real local model (Full Brain). Memory note: a scripted
-  double has hidden Full-Brain-only defects before (Phase 10, Phase 11 P11F).
-- PRODUCTION VERIFIED in any sense.
+## Verification (2026-10-03)
 
-## Verification run at preservation time (2026-10-02)
+- Full suite on this tree, all 280 files in 8 foreground chunks:
+  **8929 passed, 3 skipped, 1 failed**. The failure is
+  `test_repository_recovery.py::...::test_the_real_repository_is_on_main`,
+  which asserts the checked-out branch is `main`; on this branch it fails by
+  construction. The six guard failures recorded on 2026-10-02 are repaired.
+- Runtime, isolated (every owner-state path redirected; production `data/`
+  byte-identical before and after, 75 files): the served HTTP door with real
+  Edge (live view page, project modules, anchors, `POST /input` through the
+  gate); the real CLI process door from a sandbox copy (zone, capture
+  consent, project built and tested, deployed and verified); GM-12 + GM-14 with
+  the real local Whisper model and the voiceprint backend on real synthesized
+  speech; Full Brain with the real local model (spatial asks routed and
+  answered; a multi-file project written, run, corrected from its real error).
 
-Full suite on exactly this tree, 2026-10-02 16:48–17:16, before the commit:
-`python -m pytest -q --basetemp=<digit-free path>` gave **6 failed, 8830 passed,
-2 skipped**, exit 1. Production `data/` was byte-identical before and after (90
-files, md5 manifest), and the working tree was unchanged by the run.
+## Not claimed
 
-All 132 tests in the eight GM test files passed. The six failures are
-existing architecture guards that this work breaks. **They are not repaired
-here**, by the owner's instruction for this handoff:
-
-| Failing test | What it caught |
-|---|---|
-| `test_repository_recovery.py::...::test_no_module_is_left_prepared_but_unwired` | GM-05/GM-12 modules (`src/services/spatial/*`, `src/services/capture/*`, `src/agents/tools/spatial.py`, `src/agents/tools/capture.py`) are prepared but unwired |
-| `test_repository_recovery.py::...::test_the_dead_duplicate_prototype_is_gone_and_nothing_is_unreachable` | the same modules are unreachable from production |
-| `test_architecture_audit.py::...::test_no_executable_literal_names_the_manager` | `src/services/capture/pipeline.py:352` hardcodes `'Alfred'` instead of asking who the Manager is |
-| `test_live_ui.py::...::test_the_server_names_no_agent` | `scripts/serve_ui.py` (GM-06 live page) emits `alfredlive.watch(...)` |
-| `test_open_workspace_types.py::...::test_the_page_renders_panels_not_named_types_or_agents` | `ui/index.html` (GM-06 live panel) names `window.AlfredLive` |
-| `test_stage17_20_live_visual_correction.py::...::test_no_python_module_learned_about_any_of_this` | `scripts/serve_ui.py` (GM-06 live page) carries its own `viewport` meta / page markup in Python |
-
-So the branch is **not green**. Steps 1–6 pass their own tests but violate
-three existing guards (an agent name hardcoded in the live-view code and in the
-capture pipeline, and page markup in Python). Step 7 is unwired.
-
-## Resuming
-
-Resume on this branch, not on `main`. First re-run the suite. Then repair the
-four guard violations listed above in steps 1–6, without weakening the
-guards. Then re-measure GM-01..GM-15 against the P11R rows. GM-05 and
-GM-12 come next, and they need wiring plus their own tests before either can be
-called implemented. Only after that does step 8 start. The owner decides when,
-if ever, any of this merges into `main`.
+No GM is production verified: no physical device, camera, microphone, AR
+headset, robot or public host has been driven. GM-08 published to a local
+folder and a local HTTP host. GM-14 was proven on synthesized voices, not
+recorded human speech. Full Brain was exercised with the local 1.5B model
+only (no vendor model is funded).

@@ -12,12 +12,15 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from src.agents.tools.tool import Tool, ToolSpec
+from src.agents.tools.tool import Tool, ToolSpec, operation_changes_state
 from src.core.sensitivity import normalise_level, rank
 from src.services.views.live_views import LiveView, new_view_id, resolve_view, widget_kinds, widget_label
 
 LIVE_VIEW_TOOL = "live_view"
 _OPERATIONS = ("views", "kinds", "declare", "add", "remove_widgets", "remove", "resolve")
+# Audit D3 (2026-12-14): the operations that only read. Asking what exists is
+# never recorded as a consequential action; every other operation may change state.
+_READS = frozenset({"views", "kinds", "resolve"})
 
 
 class LiveViewTool(Tool):
@@ -36,6 +39,9 @@ class LiveViewTool(Tool):
             schema={"operation": str},
             optional={"content": str},
         )
+
+    def changes_state(self, arguments) -> bool:
+        return operation_changes_state(arguments, _READS)
 
     def run(self, **arguments: str) -> str:
         operation = str(arguments.get("operation") or "").strip().lower()

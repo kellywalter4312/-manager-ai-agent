@@ -46,6 +46,14 @@ class ToolError(Exception):
     """Raised when a tool cannot be defined or a result cannot be formed."""
 
 
+class NothingFound(RuntimeError):
+    """A lookup ran correctly and found nothing - an ordinary outcome, not a
+    fault. Still raised (a caller must never mistake silence for material),
+    still a failed ``ToolResult``, but logged as what it is rather than as an
+    ERROR with a traceback (audit D4, 2026-12-14). A ``RuntimeError`` so every
+    caller that already handled the old plain RuntimeError is unchanged."""
+
+
 class ToolStatus(str, Enum):
     """How a tool call ended.
 
@@ -325,5 +333,24 @@ class Tool(ABC):
     def name(self) -> str:
         return self.spec.name
 
+    def changes_state(self, arguments: "Mapping[str, Any]") -> bool:
+        """Whether running this tool with ``arguments`` may change something -
+        a store, a device, a file, a message sent - rather than only read.
+
+        True unless a tool says otherwise: an undeclared tool is treated as
+        consequential, never assumed harmless. A tool whose operations include
+        pure reads ("list", "status", "history") declares them, so asking what
+        exists is never recorded as having changed it (audit D3, 2026-12-14).
+        """
+        return True
+
     def __repr__(self) -> str:
         return f"<{type(self).__name__} name={self.name!r}>"
+
+
+def operation_changes_state(arguments: "Mapping[str, Any]", reads: "frozenset[str]") -> bool:
+    """The one rule an operation-dispatching tool uses for ``changes_state``:
+    an ``operation`` named in that tool's own ``reads`` only reads; anything
+    else - including an unknown or missing operation - may change state."""
+    operation = str((arguments or {}).get("operation") or "").strip().lower()
+    return operation not in reads

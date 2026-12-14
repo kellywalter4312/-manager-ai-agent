@@ -39,6 +39,9 @@ class TimedLine:
     end_seconds: float
     heard: str
     text: str
+    # GM-14: who said it, carried from the segment heard (empty when nobody
+    # separated the voices).
+    speaker: str = ""
 
 
 @dataclass(frozen=True)
@@ -64,7 +67,8 @@ def translate_segments(segments: Sequence[Any], *, source: str, target: str, tra
             continue
         result = translate(heard, target, source or None)
         route = tuple(getattr(result, "route", ()) or route)
-        lines.append(TimedLine(float(segment.start_seconds), float(segment.end_seconds), heard, str(result.text).strip()))
+        lines.append(TimedLine(float(segment.start_seconds), float(segment.end_seconds), heard, str(result.text).strip(),
+                               str(getattr(segment, "speaker", "") or "")))
     if not lines:
         raise ValueError("there was no recognised speech to translate")
     resolved_target = str(getattr(result, "target", target))
@@ -84,7 +88,9 @@ def to_webvtt(media: TranslatedMedia) -> str:
     cues = ["WEBVTT", f"NOTE translated from {media.source_language} to {media.target_language}", ""]
     for index, line in enumerate(media.lines, 1):
         end = max(line.end_seconds, line.start_seconds + 0.5)
-        cues += [str(index), f"{_timestamp(line.start_seconds, '.')} --> {_timestamp(end, '.')}", line.text, ""]
+        # WebVTT's own voice span names who is speaking (GM-14).
+        text = f"<v {line.speaker}>{line.text}" if line.speaker else line.text
+        cues += [str(index), f"{_timestamp(line.start_seconds, '.')} --> {_timestamp(end, '.')}", text, ""]
     return "\n".join(cues)
 
 
@@ -92,7 +98,8 @@ def to_srt(media: TranslatedMedia) -> str:
     cues = []
     for index, line in enumerate(media.lines, 1):
         end = max(line.end_seconds, line.start_seconds + 0.5)
-        cues += [str(index), f"{_timestamp(line.start_seconds, ',')} --> {_timestamp(end, ',')}", line.text, ""]
+        text = f"{line.speaker}: {line.text}" if line.speaker else line.text
+        cues += [str(index), f"{_timestamp(line.start_seconds, ',')} --> {_timestamp(end, ',')}", text, ""]
     return "\n".join(cues)
 
 

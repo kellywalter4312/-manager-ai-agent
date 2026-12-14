@@ -70,6 +70,10 @@ class TranscriptSegment:
     start_seconds: float
     end_seconds: float
     text: str
+    # GM-14: who said it, when a speaker-separation backend found more than
+    # one voice ("Speaker 1", or the name a person gave that voice). Empty
+    # means nobody separated the voices - never "one speaker".
+    speaker: str = ""
 
 
 def _format_timecode(seconds: float) -> str:
@@ -100,7 +104,8 @@ class Transcript:
         than proposing boundaries with no anchor in the video's own
         actual content."""
         return "\n".join(
-            f"{_format_timecode(s.start_seconds)}-{_format_timecode(s.end_seconds)}: {s.text.strip()}"
+            f"{_format_timecode(s.start_seconds)}-{_format_timecode(s.end_seconds)}: "
+            + (f"[{s.speaker}] " if getattr(s, "speaker", "") else "") + s.text.strip()
             for s in self.segments
         )
 

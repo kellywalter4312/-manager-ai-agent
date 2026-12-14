@@ -24,10 +24,14 @@ from typing import Any
 from src.services.observations.store import parse_duration
 
 MECHANISM_VERBS = ("observe", "observations", "conditions", "events", "tick", "listen", "sensitivity", "perceive",
-                   "groups", "analyze", "views")
+                   "groups", "analyze", "views", "spatial", "capture", "projects", "deploy", "supervise", "anchors", "input",
+                   # Audit D7: who may use the served page from a device.
+                   "access")
 
 MECHANISM_HELP = """\
 ECOSYSTEM MECHANISMS (GM campaign)
+  ("confirmed" below: the served page asks before such a write runs; typing it
+   at this terminal is itself the owner's confirmation. Every write is audited.)
   observe                  every watch: what is read, how often, last result
   observe <connection> <operation> [every <30s|5m|1h>] [as <entity>]
           [keep <path>,<path>] [with <param>=<value>,...]
@@ -98,6 +102,93 @@ ECOSYSTEM MECHANISMS (GM campaign)
                            the highest level a vendor's reasoning model may
                            receive (default personal) - local models are
                            trusted up to sensitive
+  spatial                  calibrations and zones (GM-05)
+  spatial calibrate <source> plane|scale|ground <x,y=X,Y;...> [geo <lat>,<lon>] [bearing <deg>]
+                           fix where a source's positions are in metres (four
+                           or more ground points for a camera's picture, two
+                           for a top-down frame) - confirmed, audited
+  spatial zone <name> image|ground|geo <x,y;x,y;x,y...> [of <source>]
+                           declare a zone; what is inside it is counted as
+                           positions arrive - confirmed, audited
+  spatial remove zone|calibration <name>
+  spatial where <entity>   its latest position in every frame it has
+  spatial measure <entity> [last <1h>]
+                           distance travelled, displacement and speeds
+  spatial distance <a> <b> how far apart two positioned things are
+  spatial inside <zone>    what is inside it now
+  spatial reconstruct <artifact-id> depth|height|stereo [<right-id>] [fx=.. baseline=.. pitch=.. units=..]
+                           a measured 3D model from a depth-bearing capture
+  capture                  the owner's capture policy and what the pipeline
+                           has understood (GM-12)
+  capture consent <audio|screen|camera|device|all> <off|ask|automatic>
+                           automatic: transcribed, kept, organised into
+                           memory and summarised by day on its own
+  capture pause <2h> | capture resume
+  capture retention <kind> <days|off>
+                           forget raw media after N days (its words stay)
+  capture redact|unredact <word>
+  capture process          run the pipeline now
+  capture summaries | capture day [<YYYY-MM-DD>]
+  projects                 every multi-file project (GM-07)
+  projects <id|title>      its files, provenance and checks
+  projects create <Title_words> from <folder | artifact-id,artifact-id,...>
+                           many files as one versioned artifact - confirmed,
+                           audited
+  projects put <project> <path> from <file>
+  projects import <project> <artifact-id> [as <path>]
+  projects remove <project> <path> ...
+  projects entry <project> <path>
+  projects check <project> selector <css> [<at least>] | text <words> | no_errors
+                           each change is a new version of the whole project
+  projects run|test <project>
+                           run it in the artifact runtime; test against its
+                           own checks (never changes it)
+  deploy                   destinations and recent deployments (GM-08)
+  deploy destination add <name> folder <path> [url <https://...>]
+  deploy destination add <name> connection <connection>/<operation> [url <https://...>]
+  deploy destination remove <name>
+  deploy plan <artifact-id> to <destination> [v<N>]
+                           exactly what would be published (changes nothing)
+  deploy <artifact-id> to <destination> [v<N>]
+                           publish it, then read every file back to verify -
+                           confirmed, audited
+  deploy rollback <destination>
+                           publish the exact version that was there before
+  deploy history [<destination>]
+  supervise                long-running device work being supervised (GM-11)
+  supervise start <connection> <operation> [status <op>] [pause <op>] [resume <op>]
+          [cancel <op>] [recover <op>] [every <30s>] [stall <10m>] [progress <path>]
+          [with k=v,...] [as <title>]
+                           start it on the device and follow its progress;
+                           controls not named are found from the device's own
+                           declarations - confirmed, audited
+  supervise pause|resume|cancel|recover <task>
+                           through the task's own declared operation -
+                           confirmed, audited
+  supervise check <task>   read its progress now
+  supervise remove <task>  forget a finished task
+  anchors                  anchors placed in space, and input bindings (GM-10)
+  anchors add <name> ground|geo|image <x,y[,z]> [radius <r>] [of <source>] [for <entity>]
+          [surface <kind|live:view>]
+                           a place in space, optionally showing a surface -
+                           read by devices at anchors.json - confirmed, audited
+  anchors remove <name>
+  input bind <modality> <name> [on <target>] say <words ...>
+                           what a gesture, look or point stands for - said
+                           through the conversation door - confirmed, audited
+  input unbind <binding-id>
+  input <modality> <name> [at <x,y>] [in <frame>] [on <target>] [from <device>]
+                           handle one input event as a device's would be
+  access                   the devices allowed to use the served page, and
+                           what each may do (never a token)
+  access device add <name> <scope>[,<scope>]
+                           issue a device a bearer token (shown once) -
+                           scopes: input (POST /input), anchors, views
+                           - audited; confirmed at the served page
+  access device revoke <name>
+                           that device's token stops working at once
+                           The owner's own access code is issued by the
+                           server: python scripts/serve_ui.py --new-access-code
 """
 
 
@@ -134,11 +225,53 @@ def classify_mechanism_write(parts: "list[str]") -> "tuple[bool, str]":
         return True, (f"declare the live view '{parts[2]}'" if sub == "declare" else f"remove the live view '{parts[2]}'")
     if verb == "perceive" and len(parts) >= 2:
         return True, f"look at '{parts[1]}' and keep what was seen (observations and a picture)"
+    if verb == "anchors" and sub in ("add", "remove") and len(parts) >= 3:
+        return True, f"{sub} the anchor '{parts[2]}'"
+    if verb == "input" and sub in ("bind", "unbind") and len(parts) >= 3:
+        return True, f"{sub} what an input stands for"
+    if verb == "supervise" and sub == "start" and len(parts) >= 4:
+        return True, f"start '{parts[3]}' on '{parts[2]}' and supervise it"
+    if verb == "supervise" and sub in ("pause", "resume", "cancel", "recover", "remove") and len(parts) >= 3:
+        return True, f"{sub} the supervised task '{' '.join(parts[2:])}'"
+    if verb == "deploy" and sub == "destination" and len(parts) >= 4:
+        return True, f"{parts[2].lower()} the deployment destination '{parts[3]}'"
+    if verb == "deploy" and sub == "rollback" and len(parts) >= 3:
+        return True, f"publish the earlier version back to '{' '.join(parts[2:])}'"
+    if verb == "deploy" and len(parts) >= 4 and parts[2].lower() == "to":
+        return True, f"publish artifact '{parts[1]}' to '{parts[3]}' (outside this system)"
+    if verb == "projects" and sub in ("create", "put", "import", "remove", "entry", "check") and len(parts) >= 3:
+        return True, (f"create the project '{parts[2]}'" if sub == "create"
+                      else f"make a new version of project '{parts[2]}' ({sub})")
+    if verb == "capture" and sub in ("consent", "pause", "resume", "retention", "redact", "unredact"):
+        if sub == "consent" and len(parts) >= 4:
+            return True, f"set {parts[2]} capture to '{parts[3]}'"
+        if sub == "pause" and len(parts) >= 3:
+            return True, f"pause all capture for {parts[2]}"
+        if sub == "resume":
+            return True, "resume capture"
+        if sub == "retention" and len(parts) >= 4:
+            return True, f"forget raw {parts[2]} media after {parts[3]} day(s)"
+        if sub in ("redact", "unredact") and len(parts) >= 3:
+            return True, f"{sub} '{' '.join(parts[2:])}' in everything the capture pipeline keeps"
+    if verb == "spatial":
+        if sub == "calibrate" and len(parts) >= 3:
+            return True, f"calibrate where '{parts[2]}' positions are in real units"
+        if sub == "zone" and len(parts) >= 3:
+            return True, f"declare the zone '{parts[2]}'"
+        if sub == "remove" and len(parts) >= 4:
+            return True, f"remove the {parts[2]} '{' '.join(parts[3:])}'"
+        if sub == "reconstruct" and len(parts) >= 3:
+            return True, f"reconstruct artifact '{parts[2]}' into a new measured 3D model artifact"
     if verb == "groups" and sub in ("add", "remove") and len(parts) >= 3:
         if sub == "add":
             return True, f"add {' '.join(parts[3:]) or 'members'} to the group '{parts[2]}'"
         return True, (f"remove {' '.join(parts[3:])} from the group '{parts[2]}'" if len(parts) > 3
                       else f"remove the group '{parts[2]}'")
+    if verb == "access" and sub == "device" and len(parts) >= 4 and parts[2].lower() in ("add", "revoke"):
+        if parts[2].lower() == "add":
+            scopes = parts[4] if len(parts) >= 5 else ""
+            return True, f"issue the device '{parts[3]}' an access token for {scopes or 'no scope'}"
+        return True, f"revoke the access token of the device '{parts[3]}'"
     if verb == "events" and sub in ("approve", "dismiss") and len(parts) >= 3:
         if sub == "approve":
             return True, f"run the action proposed by event '{parts[2]}' on its real connection"
@@ -162,6 +295,25 @@ def mechanism_write_succeeded(verb: str, text: str) -> bool:
         return text.startswith("Seen:")
     if verb == "views":
         return text.startswith(("View set:", "Removed the view"))
+    if verb == "projects":
+        return text.startswith(("Project created:", "Project updated:"))
+    if verb == "deploy":
+        return text.startswith(("Destination set:", "Removed the destination", "Deployed:"))
+    if verb == "anchors":
+        return text.startswith(("Anchor set:", "Removed the anchor"))
+    if verb == "input":
+        return text.startswith(("Binding set:", "Removed the binding"))
+    if verb == "access":
+        return text.startswith(("Device token issued:", "Revoked the device"))
+    if verb == "supervise":
+        return text.startswith(("Supervising:", "Task pause", "Task resume", "Task cancel", "Task recover",
+                                "Removed the task"))
+    if verb == "capture":
+        return text.startswith(("Consent set:", "Capture paused", "Capture resumed", "Capture retention set:",
+                                "Redaction set:"))
+    if verb == "spatial":
+        return text.startswith(("Calibration set:", "Zone set:", "Removed the zone", "Removed the calibration",
+                                "Reconstructed:"))
     return False
 
 
@@ -205,7 +357,56 @@ def run_mechanism_command(runtime: Any, verb: str, rest: str, *, owner: str = "o
         return _run_analyze(runtime, rest, owner)
     if verb == "views":
         return _run_views(runtime, rest, owner)
+    if verb == "spatial":
+        return _run_spatial(runtime, rest, owner)
+    if verb == "capture":
+        return _run_capture(runtime, rest, owner)
+    if verb == "projects":
+        return _run_projects(runtime, rest, owner)
+    if verb == "deploy":
+        return _run_deploy(runtime, rest, owner)
+    if verb == "supervise":
+        return _run_supervise(runtime, rest, owner)
+    if verb == "anchors":
+        return _run_anchors(runtime, rest, owner)
+    if verb == "input":
+        return _run_input(runtime, rest, owner)
+    if verb == "access":
+        return _run_access(runtime, rest)
     return f"unknown ecosystem verb '{verb}'"
+
+
+# -- Audit D7: device access to the served page ---------------------------------
+
+def _run_access(runtime: Any, rest: str) -> str:
+    from src.services.access.door import DEVICE_SCOPES, AccessError, AccessStore
+
+    store = AccessStore(getattr(getattr(runtime, "settings", None), "access_path", "data/access/door.json"))
+    words = rest.split()
+    if not words:
+        devices = store.devices()
+        lines = ["ACCESS - the served page",
+                 f"  owner access code: {'issued' if store.has_owner_code() else 'not issued yet (the server issues one when it starts)'}",
+                 f"  device scopes: {', '.join(sorted(DEVICE_SCOPES))}"]
+        active = [d for d in devices if not d.get("revoked_at")]
+        lines.append("  devices:" if active else "  devices: none have a token")
+        lines += [f"    {d['name']}: {', '.join(d['scopes'])} (issued {d['issued_at'][:19]})" for d in active]
+        revoked = len(devices) - len(active)
+        if revoked:
+            lines.append(f"  ({revoked} revoked token(s) kept for the record)")
+        return "\n".join(lines)
+    if words[0].lower() == "device" and len(words) >= 3 and words[1].lower() == "add":
+        scopes = words[3].split(",") if len(words) >= 4 else []
+        try:
+            token = store.issue_device(words[2], scopes)
+        except AccessError as exc:
+            return f"no token issued: {exc}"
+        return (f"Device token issued: {words[2]} may use {', '.join(s.strip() for s in scopes)}.\n"
+                f"  token (shown once - give it to the device as 'Authorization: Bearer <token>'): {token}")
+    if words[0].lower() == "device" and len(words) >= 3 and words[1].lower() == "revoke":
+        return (f"Revoked the device '{words[2]}' - its token no longer works." if store.revoke_device(words[2])
+                else f"no device called '{words[2]}' has a working token")
+    return "use: access | access device add <name> <scope>[,<scope>] | access device revoke <name>"
 
 
 # -- GM-06 ---------------------------------------------------------------------
@@ -737,3 +938,583 @@ def _run_observations(runtime: Any, rest: str) -> str:
         content["window_seconds"] = window.total_seconds()
     summary, error = _call(tool, "summary", content)
     return summary["text"] if summary is not None else f"FAILED: {error}"
+
+
+# -- GM-05 ---------------------------------------------------------------------
+
+def _pairs(text: str) -> "list[list[float]]":
+    """``x,y;x,y;...`` -> [[x, y], ...]."""
+    found = []
+    for chunk in text.split(";"):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        x, _sep, y = chunk.partition(",")
+        found.append([float(x), float(y)])
+    return found
+
+
+def _run_spatial(runtime: Any, rest: str, owner: str) -> str:
+    from src.agents.tools.spatial import SpatialTool
+
+    # The Control Center acts on the owner's behalf with what the Manager holds.
+    manager = runtime.identity.name
+    tool = SpatialTool(runtime.ecosystem, runtime.artifacts, owner_agent=manager, max_sensitivity="restricted")
+    args = rest.split()
+    if not args:
+        zones, error = _call(tool, "zones")
+        calibrations, error2 = _call(tool, "calibrations")
+        if zones is None or calibrations is None:
+            return f"FAILED: {error or error2}"
+        lines = ["SPATIAL MODEL", "  calibrations:"]
+        lines += [f"    {c['text']}" for c in calibrations["calibrations"]] or ["    none - positions stay in their own frame"]
+        lines.append("  zones:")
+        lines += [f"    {z['text']}" for z in zones["zones"]] or ["    none declared"]
+        return "\n".join(lines)
+    sub = args[0].lower()
+    try:
+        if sub == "calibrate" and len(args) >= 3:
+            source, kind = args[1].replace("_", " "), args[2].lower()
+            words = args[3:]
+            image, world, geo, bearing = [], [], None, 0.0
+            index = 0
+            while index < len(words):
+                word = words[index].lower()
+                if word == "geo" and index + 1 < len(words):
+                    lat, _sep, lon = words[index + 1].partition(",")
+                    geo = [float(lat), float(lon)]
+                    index += 2
+                elif word == "bearing" and index + 1 < len(words):
+                    bearing = float(words[index + 1])
+                    index += 2
+                else:
+                    for pair in words[index].split(";"):
+                        if not pair.strip():
+                            continue
+                        left, _eq, right = pair.partition("=")
+                        if not right:
+                            return f"'{pair}' is not <x>,<y>=<X>,<Y> (a point in the source, then its real place)"
+                        image += _pairs(left)
+                        world += _pairs(right)
+                    index += 1
+            done, error = _call(tool, "calibrate", {"source": source, "kind": kind, "image_points": image,
+                                                    "world_points": world, "geo_origin": geo,
+                                                    "bearing_degrees": bearing, "declared_by": owner})
+            return f"Calibration set: {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "zone" and len(args) >= 4:
+            name, frame = args[1].replace("_", " "), args[2].lower()
+            source = ""
+            corners = " ".join(args[3:])
+            match = re.search(r"\s+of\s+(.+)$", corners)
+            if match:
+                source, corners = match.group(1).replace("_", " ").strip(), corners[: match.start()]
+            done, error = _call(tool, "zone", {"name": name, "frame": frame, "polygon": _pairs(corners.replace(" ", "")),
+                                               "source": source, "declared_by": owner})
+            return f"Zone set: {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "remove" and len(args) >= 3 and args[1].lower() in ("zone", "calibration"):
+            target = " ".join(args[2:]).replace("_", " ")
+            if args[1].lower() == "zone":
+                done, error = _call(tool, "remove_zone", {"name": target})
+            else:
+                done, error = _call(tool, "remove_calibration", {"source": target})
+            if done is None:
+                return f"FAILED: {error}"
+            return (f"Removed the {args[1].lower()} '{target}'." if done.get("removed")
+                    else f"no {args[1].lower()} called '{target}'")
+        if sub == "where" and len(args) >= 2:
+            where, error = _call(tool, "where", {"entity": " ".join(args[1:]).replace("_", " ")})
+            if where is None:
+                return f"FAILED: {error}"
+            lines = [f"WHERE {where['entity']} ({'calibrated' if where['calibrated'] else 'uncalibrated'})"]
+            lines += [f"  {n}: {r['value']} at {r['at'][:19].replace('T', ' ')}" for n, r in where["positions"].items()]
+            return "\n".join(lines) if where["positions"] else f"no position observed for '{where['entity']}'"
+        if sub == "measure" and len(args) >= 2:
+            words = args[1:]
+            content: dict = {}
+            if len(words) >= 3 and words[-2].lower() == "last":
+                window = parse_duration(words[-1])
+                if window is None:
+                    return f"'{words[-1]}' is not a duration"
+                content["window_seconds"] = window.total_seconds()
+                words = words[:-2]
+            content["entity"] = " ".join(words).replace("_", " ")
+            result, error = _call(tool, "measure", content)
+            if result is None:
+                return f"FAILED: {error}"
+            if "travelled_m" not in result:
+                return f"{content['entity']}: {result.get('points', 0)} position(s) - at least two are needed"
+            units = "m" if not result.get("uncalibrated") else f"({result['frame']} units, uncalibrated)"
+            return (f"{content['entity']}: travelled {result['travelled_m']:.4g} {units}, displacement "
+                    f"{result['displacement_m']:.4g}, over {result['duration_s']:.0f}s, {result['points']} positions"
+                    + (f", mean {result['mean_speed_mps']:.3g} m/s, top {result['top_speed_mps']:.3g} m/s"
+                       if result.get("mean_speed_mps") is not None and not result.get("uncalibrated") else ""))
+        if sub == "distance" and len(args) >= 3:
+            a, b = args[1].replace("_", " "), args[2].replace("_", " ")
+            result, error = _call(tool, "distance", {"a": a, "b": b})
+            if result is None:
+                return f"FAILED: {error}"
+            if result.get("distance_m") is None:
+                return f"{a} - {b}: {result['why']}"
+            return f"{a} - {b}: {result['distance_m']:.4g} m ({result['frame']})"
+        if sub == "inside" and len(args) >= 2:
+            state, error = _call(tool, "zone_state", {"zone": " ".join(args[1:]).replace("_", " ")})
+            if state is None:
+                return f"FAILED: {error}"
+            return f"{state['text']}\n  inside now: {len(state['members'])} - {', '.join(state['members']) or 'nothing'}"
+        if sub == "reconstruct" and len(args) >= 3:
+            artifact_id, kind = args[1], args[2].lower()
+            content = {"artifact_id": artifact_id, "kind": kind, "params": {}}
+            for token in args[3:]:
+                key, _eq, value = token.partition("=")
+                if not value:
+                    content["other_artifact_id"] = key
+                    continue
+                content["params"][key] = value if key == "units" else float(value)
+            result, error = _call(tool, "reconstruct", content)
+            if result is None:
+                return f"FAILED: {error}"
+            return f"Reconstructed: {result['text']}\nmodel: artifact {result['model_artifact_id']}"
+    except ValueError as exc:
+        return f"FAILED: {exc}"
+    return ("usage: spatial | spatial calibrate <source> plane|scale|ground <x,y=X,Y;...> [geo <lat>,<lon>] [bearing <deg>]"
+            " | spatial zone <name> image|ground|geo <x,y;x,y;x,y...> [of <source>] | spatial remove zone|calibration <name>"
+            " | spatial where <entity> | spatial measure <entity> [last <1h>] | spatial distance <a> <b>"
+            " | spatial inside <zone> | spatial reconstruct <artifact-id> depth|height|stereo [<right-id>] [k=v ...]")
+
+
+# -- GM-12 ---------------------------------------------------------------------
+
+def _run_capture(runtime: Any, rest: str, owner: str) -> str:
+    from src.agents.tools.capture import CaptureTool
+
+    tool = CaptureTool(runtime.ecosystem, owner_agent=runtime.identity.name)
+    args = rest.split()
+    if not args:
+        policy, error = _call(tool, "policy")
+        status, error2 = _call(tool, "status", {"limit": 12})
+        if policy is None or status is None:
+            return f"FAILED: {error or error2}"
+        lines = ["CAPTURE", f"  {policy['text']}"]
+        if status["captures"]:
+            lines.append("  what the pipeline has done:")
+            for entry in status["captures"]:
+                lines.append(f"    {entry.get('artifact_id')} {entry.get('kind')} {entry.get('status')}: {entry.get('title')}"
+                             + (f" - {entry.get('detail')}" if entry.get("detail") else "")
+                             + (f" (memory {entry.get('memory')})" if entry.get("memory") else ""))
+        else:
+            lines.append("  nothing has been through the pipeline yet")
+        return "\n".join(lines)
+    sub = args[0].lower()
+    try:
+        if sub == "consent" and len(args) >= 3:
+            done, error = _call(tool, "consent", {"kind": args[1], "state": args[2]})
+            return f"Consent set: {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "pause" and len(args) >= 2:
+            duration = parse_duration(args[1])
+            if duration is None:
+                return f"'{args[1]}' is not a duration - try 30m, 2h, 1d"
+            done, error = _call(tool, "pause", {"minutes": duration.total_seconds() / 60})
+            return f"Capture paused until {done['until'][:16].replace('T', ' ')} UTC." if done is not None else f"FAILED: {error}"
+        if sub == "resume":
+            done, error = _call(tool, "resume")
+            return f"Capture resumed: {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "retention" and len(args) >= 3:
+            days = None if args[2].lower() in ("off", "none", "0") else int(args[2])
+            done, error = _call(tool, "retention", {"kind": args[1], "days": days})
+            return f"Capture retention set: {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub in ("redact", "unredact") and len(args) >= 2:
+            done, error = _call(tool, "redact", {"word": " ".join(args[1:]), "remove": sub == "unredact"})
+            return f"Redaction set: {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "process":
+            done, error = _call(tool, "process")
+            return f"Processed: {done['report']}" if done is not None else f"FAILED: {error}"
+        if sub == "summaries":
+            done, error = _call(tool, "summaries")
+            if done is None:
+                return f"FAILED: {error}"
+            return "\n".join(f"{d['day']}:\n  " + d["text"].replace("\n", "\n  ") for d in done["days"]) or "no day summarised yet"
+        if sub == "day":
+            done, error = _call(tool, "day", {"day": args[1]} if len(args) > 1 else {})
+            if done is None:
+                return f"FAILED: {error}"
+            return done["text"] or f"nothing understood on {done['day']}"
+    except ValueError as exc:
+        return f"FAILED: {exc}"
+    return ("usage: capture | capture consent <audio|screen|camera|device|all> <off|ask|automatic> | capture pause <2h> "
+            "| capture resume | capture retention <kind> <days|off> | capture redact|unredact <word> | capture process "
+            "| capture summaries | capture day [<YYYY-MM-DD>]")
+
+
+# -- GM-07 ---------------------------------------------------------------------
+
+def _folder_files(folder: str) -> "dict[str, dict]":
+    """Every file under a folder on this machine, by its path inside it -
+    read only, never following a link out of the folder."""
+    import base64
+    from pathlib import Path
+
+    root = Path(folder).expanduser()
+    if not root.is_dir():
+        raise ValueError(f"'{folder}' is not a folder on this machine")
+    resolved = root.resolve()
+    files: dict = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink() or resolved not in path.resolve().parents:
+            continue
+        relative = path.relative_to(root).as_posix()
+        if any(part.startswith(".") for part in relative.split("/")):
+            continue
+        files[relative] = {"base64": base64.b64encode(path.read_bytes()).decode()}
+    if not files:
+        raise ValueError(f"'{folder}' holds no files")
+    return files
+
+
+def _project_lines(result: dict) -> str:
+    lines = [f"{result['title']} v{result['version']} ({result['engine']}): {result['summary']}"]
+    for verdict in result.get("checks", ()):
+        lines.append(f"  {'PASS' if verdict['passed'] else 'FAIL'} {verdict['check']} - observed {verdict['observed']}")
+    return "\n".join(lines)
+
+
+def _run_projects(runtime: Any, rest: str, owner: str) -> str:
+    from src.agents.tools.project import ProjectTool
+
+    tool = ProjectTool(runtime.artifacts, runtime.artifact_runtime, owner_agent=runtime.identity.name)
+    args = rest.split()
+    if not args:
+        listed, error = _call(tool, "projects")
+        if listed is None:
+            return f"FAILED: {error}"
+        if not listed["projects"]:
+            return "no projects yet.\ncreate one with: projects create <Title_words> from <folder>"
+        return "PROJECTS\n" + "\n".join(f"  {p['project_id']} v{p['version']}: {p['text']}" for p in listed["projects"])
+    sub = args[0].lower()
+    try:
+        if sub == "create" and len(args) >= 4 and args[2].lower() == "from":
+            title = args[1].replace("_", " ")
+            source = " ".join(args[3:])
+            content: dict = {"title": title, "checks": [{"no_errors": True}]}
+            if re.fullmatch(r"[0-9a-f]{12}(?:,[0-9a-f]{12})*", source):
+                content["imports"] = source.split(",")
+            else:
+                content["files"] = _folder_files(source)
+            done, error = _call(tool, "create", content)
+            return f"Project created: {done['project_id']} - {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "import" and len(args) >= 3:
+            item = {"artifact_id": args[2]}
+            if len(args) >= 5 and args[3].lower() == "as":
+                item["path"] = args[4]
+            done, error = _call(tool, "import", {"project": args[1], "imports": [item]})
+            return f"Project updated: v{done['version']} - {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "put" and len(args) >= 4 and args[3].lower() == "from":
+            from pathlib import Path
+
+            path = Path(" ".join(args[4:])).expanduser()
+            if not path.is_file():
+                return f"FAILED: '{path}' is not a file on this machine"
+            import base64
+
+            done, error = _call(tool, "put", {"project": args[1], "files": {args[2]: {"base64": base64.b64encode(path.read_bytes()).decode()}}})
+            return f"Project updated: v{done['version']} - {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "remove" and len(args) >= 3:
+            done, error = _call(tool, "remove", {"project": args[1], "paths": args[2:]})
+            return f"Project updated: v{done['version']} - {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "entry" and len(args) >= 3:
+            done, error = _call(tool, "entry", {"project": args[1], "entry": args[2]})
+            return f"Project updated: v{done['version']} - {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "check" and len(args) >= 4:
+            current, error = _call(tool, "files", {"project": args[1]})
+            if current is None:
+                return f"FAILED: {error}"
+            kind = args[2].lower()
+            if kind == "selector":
+                count = int(args[-1]) if len(args) >= 5 and args[-1].isdigit() else 1
+                selector = " ".join(args[3:-1] if len(args) >= 5 and args[-1].isdigit() else args[3:])
+                new = {"selector": selector, "at_least": count}
+            elif kind == "text":
+                new = {"text": " ".join(args[3:])}
+            elif kind == "no_errors":
+                new = {"no_errors": True}
+            else:
+                return "a check is: selector <css> [<at least>] | text <words> | no_errors"
+            done, error = _call(tool, "checks", {"project": args[1], "checks": [*current["checks"], new]})
+            return f"Project updated: v{done['version']} - {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub in ("run", "test") and len(args) >= 2:
+            done, error = _call(tool, sub, {"project": " ".join(args[1:]).replace("_", " ")})
+            return _project_lines(done) if done is not None else f"FAILED: {error}"
+        done, error = _call(tool, "files", {"project": " ".join(args).replace("_", " ")})
+        if done is None:
+            return f"FAILED: {error}"
+        lines = [f"PROJECT {done['project_id']} v{done['version']}: {done['text']}"]
+        lines += [f"  {f['path']}  {f['size']:,} bytes  {f['source']}" for f in done["files"]]
+        lines += [f"  check: {json.dumps(c)}" for c in done["checks"]]
+        lines.append(f"  open: project/{done['project_id']}/")
+        return "\n".join(lines)
+    except ValueError as exc:
+        return f"FAILED: {exc}"
+
+
+# -- GM-08 ---------------------------------------------------------------------
+
+def _run_deploy(runtime: Any, rest: str, owner: str) -> str:
+    from src.agents.tools.deployment import DeploymentTool
+
+    tool = DeploymentTool(runtime.ecosystem.root, runtime.artifacts, runtime.connections,
+                          owner_agent=runtime.identity.name)
+    args = rest.split()
+    if not args:
+        listed, error = _call(tool, "destinations")
+        history, error2 = _call(tool, "history", {"limit": 10})
+        if listed is None or history is None:
+            return f"FAILED: {error or error2}"
+        lines = ["DEPLOYMENT", "  destinations:"]
+        lines += [f"    {d['text']}" for d in listed["destinations"]] or ["    none declared"]
+        lines.append(f"  publisher kinds: {', '.join(listed['kinds'])}")
+        lines.append("  recent:")
+        lines += [f"    {d['deployment_id']} {d['at'][:16].replace('T', ' ')} '{d['title']}' v{d['version']} -> "
+                  f"{d['destination']}: {d['status']}" for d in history["deployments"]] or ["    nothing published yet"]
+        return "\n".join(lines)
+    sub = args[0].lower()
+    try:
+        if sub == "destination" and len(args) >= 5 and args[1].lower() == "add":
+            name, kind = args[2].replace("_", " "), args[3].lower()
+            words = args[4:]
+            url = ""
+            if len(words) >= 2 and words[-2].lower() == "url":
+                url, words = words[-1], words[:-2]
+            done, error = _call(tool, "declare", {"name": name, "kind": kind, "target": " ".join(words), "url": url,
+                                                  "declared_by": owner})
+            return f"Destination set: {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "destination" and len(args) >= 3 and args[1].lower() == "remove":
+            done, error = _call(tool, "remove", {"name": " ".join(args[2:]).replace("_", " ")})
+            if done is None:
+                return f"FAILED: {error}"
+            return "Removed the destination." if done["removed"] else "no destination by that name"
+        if sub == "history":
+            done, error = _call(tool, "history", {"destination": " ".join(args[1:]).replace("_", " "), "limit": 50})
+            if done is None:
+                return f"FAILED: {error}"
+            return "\n".join(f"{d['deployment_id']} {d['at'][:19].replace('T', ' ')} '{d['title']}' v{d['version']} -> "
+                             f"{d['destination']}: {d['status']} ({d['verified_files']}/{len(d['files'])} verified)"
+                             + (f" problems: {d['problems']}" if d.get("problems") else "")
+                             for d in done["deployments"]) or "nothing published yet"
+        if sub == "plan" and len(args) >= 4 and args[2].lower() == "to":
+            version = int(args[4][1:]) if len(args) >= 5 and args[4].lower().startswith("v") else None
+            plan, error = _call(tool, "plan", {"artifact_id": args[1], "destination": args[3].replace("_", " "),
+                                               **({"version": version} if version else {})})
+            return f"PLAN {plan['text']}" if plan is not None else f"FAILED: {error}"
+        if sub == "rollback" and len(args) >= 2:
+            plan, error = _call(tool, "rollback_plan", {"destination": " ".join(args[1:]).replace("_", " ")})
+            if plan is None:
+                return f"FAILED: {error}"
+            return _deploy_plan(tool, plan, owner)
+        if len(args) >= 3 and args[1].lower() == "to":
+            version = int(args[3][1:]) if len(args) >= 4 and args[3].lower().startswith("v") else None
+            plan, error = _call(tool, "plan", {"artifact_id": args[0], "destination": args[2].replace("_", " "),
+                                               **({"version": version} if version else {})})
+            if plan is None:
+                return f"FAILED: {error}"
+            return _deploy_plan(tool, plan, owner)
+    except (ValueError, IndexError) as exc:
+        return f"FAILED: {exc}"
+    return ("usage: deploy | deploy destination add <name> folder <path> [url <https://...>] "
+            "| deploy destination add <name> connection <connection>/<operation> [url <https://...>] "
+            "| deploy destination remove <name> | deploy plan <artifact-id> to <destination> [v<N>] "
+            "| deploy <artifact-id> to <destination> [v<N>] | deploy rollback <destination> | deploy history [<destination>]")
+
+
+def _deploy_plan(tool: Any, plan: dict, owner: str) -> str:
+    """Publish exactly the plan this (already confirmed) command described."""
+    done, error = _call(tool, "deploy", {"artifact_id": plan["artifact_id"], "version": plan["version"],
+                                         "destination": plan["destination"], "expected": plan["files"], "by": owner})
+    if done is None:
+        return f"FAILED: {error}"
+    record = done["deployment"]
+    if record["status"] == "failed":
+        return f"FAILED: published to '{record['destination']}' but {record['problems']}"
+    return (f"Deployed: '{record['title']}' v{record['version']} -> {record['destination']} ({record['status']}, "
+            f"{record['verified_files']}/{len(record['files'])} file(s) read back and matched) "
+            f"[{record['deployment_id']}]")
+
+
+# -- GM-11 ---------------------------------------------------------------------
+
+def _run_supervise(runtime: Any, rest: str, owner: str) -> str:
+    from src.agents.tools.supervision import SupervisionTool
+
+    tool = SupervisionTool(runtime.ecosystem, runtime.connections, owner_agent=runtime.identity.name)
+    args = rest.split()
+    if not args:
+        listed, error = _call(tool, "tasks")
+        if listed is None:
+            return f"FAILED: {error}"
+        if not listed["tasks"]:
+            return "nothing is being supervised.\nstart with: supervise start <connection> <operation> [status <op>] ..."
+        lines = ["SUPERVISED TASKS"]
+        for task in listed["tasks"]:
+            lines.append(f"  {task['task_id']}: {task['text']}")
+            for entry in task["history"][-3:]:
+                lines.append(f"      {entry['at'][:19].replace('T', ' ')} {entry['what']}")
+        return "\n".join(lines)
+    sub = args[0].lower()
+    try:
+        if sub == "start" and len(args) >= 3:
+            content: dict = {"connection": args[1], "start": args[2], "controls": {}, "params": {}}
+            words = args[3:]
+            index = 0
+            while index < len(words):
+                word = words[index].lower()
+                if word in ("status", "pause", "resume", "cancel", "recover") and index + 1 < len(words):
+                    if word == "status":
+                        content["status"] = words[index + 1]
+                    else:
+                        content["controls"][word] = words[index + 1]
+                    index += 2
+                elif word in ("every", "stall") and index + 1 < len(words):
+                    duration = parse_duration(words[index + 1])
+                    if duration is None:
+                        return f"'{words[index + 1]}' is not a duration"
+                    content["check_seconds" if word == "every" else "stall_seconds"] = int(duration.total_seconds())
+                    index += 2
+                elif word == "progress" and index + 1 < len(words):
+                    content["progress_path"] = words[index + 1]
+                    index += 2
+                elif word == "with" and index + 1 < len(words):
+                    for pair in words[index + 1].split(","):
+                        key, _eq, value = pair.partition("=")
+                        content["params"][key] = value
+                    index += 2
+                elif word == "as" and index + 1 < len(words):
+                    content["title"] = " ".join(words[index + 1:]).replace("_", " ")
+                    break
+                else:
+                    return f"'{words[index]}' is not understood here"
+            plan, error = _call(tool, "plan", content)
+            if plan is None:
+                return f"FAILED: {error}"
+            done, error = _call(tool, "start", {"task": plan["task"], "by": owner})
+            if done is None:
+                return f"FAILED: {error}"
+            if not done["started"]:
+                return f"FAILED: the device refused to start it: {done['detail']}"
+            return f"Supervising: {done['task']['task_id']} - {done['text']}"
+        if sub in ("pause", "resume", "cancel", "recover") and len(args) >= 2:
+            done, error = _call(tool, "control", {"task": " ".join(args[1:]).replace("_", " "), "action": sub, "by": owner})
+            if done is None:
+                return f"FAILED: {error}"
+            return f"Task {sub}d: {done['text']}" if done["done"] else f"FAILED: the device refused: {done['detail']}"
+        if sub == "check" and len(args) >= 2:
+            done, error = _call(tool, "check", {"task": " ".join(args[1:]).replace("_", " ")})
+            return done["text"] if done is not None else f"FAILED: {error}"
+        if sub == "remove" and len(args) >= 2:
+            done, error = _call(tool, "remove", {"task": " ".join(args[1:]).replace("_", " ")})
+            if done is None:
+                return f"FAILED: {error}"
+            return "Removed the task." if done["removed"] else "no task by that name"
+    except ValueError as exc:
+        return f"FAILED: {exc}"
+    return ("usage: supervise | supervise start <connection> <operation> [status <op>] [pause <op>] [resume <op>] "
+            "[cancel <op>] [recover <op>] [every <30s>] [stall <10m>] [progress <path>] [with k=v,...] [as <title>] "
+            "| supervise pause|resume|cancel|recover <task> | supervise check <task> | supervise remove <task>")
+
+
+# -- GM-10 ---------------------------------------------------------------------
+
+def _run_anchors(runtime: Any, rest: str, owner: str) -> str:
+    from src.agents.tools.spatial_interaction import SpatialInteractionTool
+
+    tool = SpatialInteractionTool(runtime.ecosystem, owner_agent=owner)
+    args = rest.split()
+    if not args:
+        listed, error = _call(tool, "list")
+        if listed is None:
+            return f"FAILED: {error}"
+        lines = ["ANCHORS"] + ([f"  {a['text']}" for a in listed["anchors"]] or ["  none placed"])
+        lines += ["INPUT BINDINGS"] + ([f"  {b['binding_id']}: {b['text']}" for b in listed["bindings"]] or ["  none"])
+        return "\n".join(lines)
+    sub = args[0].lower()
+    try:
+        if sub == "add" and len(args) >= 4:
+            content: dict = {"name": args[1].replace("_", " "), "frame": args[2].lower(),
+                             "position": [float(v) for v in args[3].split(",")], "declared_by": owner}
+            words = args[4:]
+            index = 0
+            while index + 1 < len(words):
+                key, value = words[index].lower(), words[index + 1]
+                if key == "radius":
+                    content["radius"] = float(value)
+                elif key == "of":
+                    content["source"] = value.replace("_", " ")
+                elif key == "for":
+                    content["entity"] = value.replace("_", " ")
+                elif key == "surface":
+                    content["surface"] = value
+                else:
+                    return f"'{words[index]}' is not understood - use radius, of, for or surface"
+                index += 2
+            done, error = _call(tool, "anchor", content)
+            return f"Anchor set: {done['text']}" if done is not None else f"FAILED: {error}"
+        if sub == "remove" and len(args) >= 2:
+            done, error = _call(tool, "remove_anchor", {"name": " ".join(args[1:]).replace("_", " ")})
+            if done is None:
+                return f"FAILED: {error}"
+            return "Removed the anchor." if done["removed"] else "no anchor by that name"
+    except ValueError as exc:
+        return f"FAILED: {exc}"
+    return ("usage: anchors | anchors add <name> ground|geo|image <x,y[,z]> [radius <r>] [of <source>] [for <entity>] "
+            "[surface <kind|live:view>] | anchors remove <name>")
+
+
+def _run_input(runtime: Any, rest: str, owner: str) -> str:
+    """Bindings, and an input event handled exactly as a device's would be -
+    its bound words said through the door when ``say`` is given."""
+    from src.agents.tools.spatial_interaction import SpatialInteractionTool
+
+    tool = SpatialInteractionTool(runtime.ecosystem, owner_agent=owner)
+    args = rest.split()
+    try:
+        if len(args) >= 4 and args[0].lower() == "bind" and "say" in [a.lower() for a in args]:
+            at = [a.lower() for a in args].index("say")
+            head, words = args[1:at], " ".join(args[at + 1:])
+            target = "*"
+            if "on" in [h.lower() for h in head]:
+                index = [h.lower() for h in head].index("on")
+                target, head = " ".join(head[index + 1:]).replace("_", " "), head[:index]
+            if len(head) < 2:
+                return "usage: input bind <modality> <name> [on <target>] say <words ...>"
+            done, error = _call(tool, "bind", {"modality": head[0], "name": " ".join(head[1:]).replace("_", " "),
+                                               "says": words, "target": target, "declared_by": owner})
+            return f"Binding set: {done['binding']['binding_id']} - {done['text']}" if done is not None else f"FAILED: {error}"
+        if len(args) >= 2 and args[0].lower() == "unbind":
+            done, error = _call(tool, "unbind", {"binding_id": args[1]})
+            if done is None:
+                return f"FAILED: {error}"
+            return "Removed the binding." if done["removed"] else "no binding with that id"
+        if len(args) >= 2:
+            event: dict = {"modality": args[0], "name": args[1].replace("_", " ")}
+            words = args[2:]
+            index = 0
+            while index + 1 < len(words):
+                key, value = words[index].lower(), words[index + 1]
+                if key == "at":
+                    event["position"] = [float(v) for v in value.split(",")]
+                elif key == "in":
+                    event["frame"] = value.lower()
+                elif key == "on":
+                    event["target"] = value.replace("_", " ")
+                elif key == "from":
+                    event["device"] = value.replace("_", " ")
+                else:
+                    return f"'{words[index]}' is not understood - use at, in, on or from"
+                index += 2
+            done, error = _call(tool, "handle", event)
+            if done is None:
+                return f"FAILED: {error}"
+            target = done["target"] or "nothing"
+            line = f"Input {done['modality']} '{done['name']}' -> {target} ({done['how']})"
+            return line + (f"; stands for: \"{done['says']}\"" if done["says"] else "; bound to nothing")
+    except ValueError as exc:
+        return f"FAILED: {exc}"
+    return ("usage: input <modality> <name> [at <x,y>] [in <frame>] [on <target>] [from <device>] "
+            "| input bind <modality> <name> [on <target>] say <words ...> | input unbind <binding-id>")

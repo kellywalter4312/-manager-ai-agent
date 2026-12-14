@@ -21,7 +21,7 @@ import json
 from datetime import timedelta
 from typing import Any, Callable
 
-from src.agents.tools.tool import Tool, ToolSpec
+from src.agents.tools.tool import Tool, ToolSpec, operation_changes_state
 from src.services.declared_store import slug
 from src.services.observations.store import utc_now
 from src.services.observations.watches import (
@@ -37,6 +37,9 @@ from src.services.observations.watches import (
 OBSERVATION_TOOL = "observation"
 _OPERATIONS = ("entities", "summary", "series", "latest", "watch", "unwatch", "watches", "sample", "listen",
                "techniques", "analyze")
+# Audit D3 (2026-12-14): the operations that only read. Asking what exists is
+# never recorded as a consequential action; every other operation may change state.
+_READS = frozenset({"entities", "summary", "series", "latest", "watches", "techniques", "analyze"})
 
 
 class ObservationTool(Tool):
@@ -68,6 +71,9 @@ class ObservationTool(Tool):
             schema={"operation": str},
             optional={"content": str},
         )
+
+    def changes_state(self, arguments) -> bool:
+        return operation_changes_state(arguments, _READS)
 
     def run(self, **arguments: str) -> str:
         operation = str(arguments.get("operation") or "").strip().lower()

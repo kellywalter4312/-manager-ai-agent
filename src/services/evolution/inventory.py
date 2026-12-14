@@ -464,7 +464,7 @@ _image_technique_components = _technique_components
 
 
 def discover_components(
-    runtime, manager, *, accounts_path=DEFAULT_ACCOUNTS_PATH, config_path=DEFAULT_CONFIG_PATH
+    runtime, manager, *, accounts_path=None, config_path=None
 ) -> tuple[ComponentSnapshot, ...]:
     """The whole, real ecosystem inventory, right now - the one function
     every ``ecosystem`` Control Center action reads its facts from.
@@ -480,6 +480,9 @@ def discover_components(
     module during a session) must pass it here explicitly to have any
     effect.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    accounts_path = DEFAULT_ACCOUNTS_PATH if accounts_path is None else accounts_path
+    config_path = DEFAULT_CONFIG_PATH if config_path is None else config_path
     settings = runtime.settings
     registry = build_ecosystem_registry(settings)
     store = load_credential_store(accounts_path)
@@ -525,8 +528,11 @@ def discover_components(
 
 
 def find_component(
-    runtime, manager, component_id: str, *, accounts_path=DEFAULT_ACCOUNTS_PATH, config_path=DEFAULT_CONFIG_PATH
+    runtime, manager, component_id: str, *, accounts_path=None, config_path=None
 ) -> ComponentSnapshot | None:
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    accounts_path = DEFAULT_ACCOUNTS_PATH if accounts_path is None else accounts_path
+    config_path = DEFAULT_CONFIG_PATH if config_path is None else config_path
     for component in discover_components(runtime, manager, accounts_path=accounts_path, config_path=config_path):
         if component.component_id == component_id:
             return component

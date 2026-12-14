@@ -41,7 +41,7 @@ DEFAULT_SERVICES_PATH = Path("data") / "connections" / "services.json"
 SCHEMA_VERSION = 1
 
 
-def load_service_registry(path: "Path | str" = DEFAULT_SERVICES_PATH) -> "dict[str, ServiceDescriptor]":
+def load_service_registry(path: "Path | str | None" = None) -> "dict[str, ServiceDescriptor]":
     """Every declared service, keyed by its own name.
 
     A missing file is not an error - the same "absence is not an
@@ -53,6 +53,8 @@ def load_service_registry(path: "Path | str" = DEFAULT_SERVICES_PATH) -> "dict[s
     holds itself to, so one bad entry never makes every other declared
     service unreachable.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_SERVICES_PATH if path is None else path
     path = Path(path)
     if not path.exists():
         return {}
@@ -104,11 +106,13 @@ def load_service_registry(path: "Path | str" = DEFAULT_SERVICES_PATH) -> "dict[s
 
 
 def save_service_registry(
-    registry: "dict[str, ServiceDescriptor]", path: "Path | str" = DEFAULT_SERVICES_PATH
+    registry: "dict[str, ServiceDescriptor]", path: "Path | str | None" = None
 ) -> None:
     """Write every descriptor currently in ``registry`` to ``path``,
     overwriting whatever was there - the whole registry rewritten each
     time, never patched."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_SERVICES_PATH if path is None else path
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -141,23 +145,27 @@ def save_service_registry(
 
 
 def declare_service(
-    descriptor: ServiceDescriptor, path: "Path | str" = DEFAULT_SERVICES_PATH
+    descriptor: ServiceDescriptor, path: "Path | str | None" = None
 ) -> "dict[str, ServiceDescriptor]":
     """Register (or replace) one declared service and persist the
     result immediately - a real, durable write, never held only in
     memory. Returns the resulting registry so a caller can report what
     is now declared without a second read."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_SERVICES_PATH if path is None else path
     registry = load_service_registry(path)
     registry[descriptor.name] = descriptor
     save_service_registry(registry, path)
     return registry
 
 
-def forget_service(name: str, path: "Path | str" = DEFAULT_SERVICES_PATH) -> bool:
+def forget_service(name: str, path: "Path | str | None" = None) -> bool:
     """Remove one declared service permanently. Returns whether
     something was actually removed - forgetting a name that was never
     declared, or already forgotten, is an honest, idempotent no-op,
     the same rule ``CredentialStore.revoke`` already follows."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_SERVICES_PATH if path is None else path
     registry = load_service_registry(path)
     normalised = " ".join(str(name).split()).lower()
     if normalised not in registry:

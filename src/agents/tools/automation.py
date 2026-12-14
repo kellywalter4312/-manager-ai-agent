@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
-from src.agents.tools.tool import Tool, ToolSpec
+from src.agents.tools.tool import Tool, ToolSpec, operation_changes_state
 from src.services.automation.conditions import (
     Condition,
     ProposedAction,
@@ -28,6 +28,9 @@ from src.services.observations.store import utc_now
 AUTOMATION_TOOL = "automation"
 _OPERATIONS = ("operators", "conditions", "declare", "remove", "pause", "resume", "evaluate", "events",
                "approve", "dismiss", "delivered")
+# Audit D3 (2026-12-14): the operations that only read. Asking what exists is
+# never recorded as a consequential action; every other operation may change state.
+_READS = frozenset({"operators", "conditions", "events"})
 
 
 class AutomationTool(Tool):
@@ -49,6 +52,9 @@ class AutomationTool(Tool):
             schema={"operation": str},
             optional={"content": str},
         )
+
+    def changes_state(self, arguments) -> bool:
+        return operation_changes_state(arguments, _READS)
 
     def run(self, **arguments: str) -> str:
         operation = str(arguments.get("operation") or "").strip().lower()

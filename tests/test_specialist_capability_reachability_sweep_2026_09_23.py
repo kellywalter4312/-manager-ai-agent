@@ -49,6 +49,7 @@ from src.providers.base import Completion, LLMProvider
 from src.providers.live_info import LiveInfoProvider, LiveInfoResult
 from src.providers.live_info import utc_now as live_info_utc_now
 from src.providers.translation.factory import build_translator
+from conftest import needs_local_files, WHISPER_FILES
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -731,6 +732,7 @@ class TestTranslateMediaReachesAnAuthorizedSpecialist:
             tmp_path, media="local", translation="argos", video_understanding="local_whisper",
         ))
 
+    @needs_local_files(*WHISPER_FILES)
     def test_a_granted_specialist_captions_a_real_recording_into_another_language(self, tmp_path, monkeypatch):
         system = self._system(tmp_path, monkeypatch)
         _run(system, "agent create nova Nova|media languages|translate_media")
@@ -748,6 +750,7 @@ class TestTranslateMediaReachesAnAuthorizedSpecialist:
         captions = Path(subtitles[0].latest.renditions["vtt"]).read_text(encoding="utf-8").lower()
         assert "raccolto" in captions
 
+    @needs_local_files(*WHISPER_FILES)
     def test_an_ungranted_specialist_cannot_and_nothing_is_produced(self, tmp_path, monkeypatch):
         system = self._system(tmp_path, monkeypatch)
         _run(system, "agent create nova Nova|media languages")

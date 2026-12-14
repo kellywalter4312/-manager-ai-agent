@@ -79,7 +79,15 @@ _MEDIA_PATH_PATTERN = re.compile(
 # which only ever does the mechanical cut.
 _TIME_RANGE_PATTERN = re.compile(
     # "1:20-1:45" or, as people say it, "from 0:00 to 0:02".
-    r"((?:\d+:)?(?:\d+:)?\d+(?:\.\d+)?)\s*(?:-|to|until|through)\s*((?:\d+:)?(?:\d+:)?\d+(?:\.\d+)?)"
+    #
+    # Audit D2 (2026-12-14): a range stands on its own. Its first number may
+    # not continue a word, a path, a date or a timecode, and its last may not
+    # run on into one - so the digits inside "C:/tmp/905cd2e5-09b9-4c4a/a.mp4"
+    # ("9-4") or a date ("2026-09-14") are never read as clip boundaries.
+    r"(?<![\w/\\:.-])((?:\d+:)?(?:\d+:)?\d+(?:\.\d+)?)\s*(?:-|to|until|through)\s*"
+    # (A letter may follow the last number: the spoken-time rewrite below
+    # leaves "1:20to 1:45of the video".)
+    r"((?:\d+:)?(?:\d+:)?\d+(?:\.\d+)?)(?![\d/\\-]|[.:]\d)"
 )
 
 
@@ -133,17 +141,28 @@ def _source_path(content: str, pattern: "re.Pattern[str]") -> "Path | None":
     return _source_and_rest(content, pattern)[0]
 
 
+def clip_ranges(content: str) -> "list[tuple[float, float]]":
+    """Every ``start-end`` range ``content`` names, in seconds, in order -
+    read, never judged. A range that ends before it starts is still returned
+    (it is what the person said), so a caller can tell them so; nothing here
+    raises. The question "does this request name explicit boundaries?" is
+    answered from this, never from ``parse_clip_specs``, whose ``ClipSpec``
+    refuses an impossible range by raising (audit D2, 2026-12-14)."""
+    return [
+        (_parse_timecode(start), _parse_timecode(end))
+        for start, end in _TIME_RANGE_PATTERN.findall(normalise_spoken_times(content))
+    ]
+
+
 def parse_clip_specs(content: str) -> "list[ClipSpec]":
     """Every ``ClipSpec`` named in ``content``'s own ``start-end`` ranges,
     in the order they appear - shared by ``MediaProductionTool._clip``
     and, directly, by ``src.manager.capabilities.clip_video``, which
     needs the same parse to decide *whether* a request already names
     explicit boundaries before ever reaching this tool (see that
-    capability's own docstring for why that distinction matters)."""
-    return [
-        ClipSpec(start_seconds=_parse_timecode(start), end_seconds=_parse_timecode(end))
-        for start, end in _TIME_RANGE_PATTERN.findall(normalise_spoken_times(content))
-    ]
+    capability's own docstring for why that distinction matters).
+    Raises ``ClippingError`` for a range that ends before it starts."""
+    return [ClipSpec(start_seconds=start, end_seconds=end) for start, end in clip_ranges(content)]
 
 
 # How people say a time range out loud, rewritten to the timecodes the range

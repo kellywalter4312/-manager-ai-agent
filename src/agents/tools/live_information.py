@@ -20,7 +20,7 @@ class is constructed with, never a change to anything that calls it.
 
 from __future__ import annotations
 
-from src.agents.tools.tool import Tool, ToolSpec
+from src.agents.tools.tool import NothingFound, Tool, ToolSpec
 from src.providers.live_info import LiveInfoProvider
 
 
@@ -41,6 +41,10 @@ class LiveInformationTool(Tool):
             schema={"query": str},
         )
 
+    def changes_state(self, arguments) -> bool:
+        """A lookup only ever reads (audit D3, 2026-12-14)."""
+        return False
+
     def run(self, **arguments: str) -> str:
         """Fetch and return text carrying its own provenance.
 
@@ -59,7 +63,7 @@ class LiveInformationTool(Tool):
         query = arguments["query"]
         result = self._provider.fetch(query)
         if result.is_empty:
-            raise RuntimeError(
+            raise NothingFound(
                 f"no current information is available from '{self._provider.name}'"
             )
         return f"[source: {result.source}, retrieved: {result.retrieved_at.isoformat()}] {result.content}"

@@ -55,7 +55,7 @@ always has.
 from __future__ import annotations
 
 import re
-from typing import Sequence
+from typing import Any, Sequence
 
 from src.core.contracts import TaskResult
 from src.manager.activity_session import (
@@ -117,6 +117,27 @@ def _try_resolve_confirmation(
 
     target = pending.connection or pending.party
 
+    if pending.mechanism:
+        # The fourth shape: a step a mechanism prepared, run by that
+        # mechanism's own registered runner on a plain "yes".
+        if _says(reply, _CANCEL_WORDS):
+            sessions.clear_confirmation(agent_key)
+            return TaskResult.success(
+                request.task, request.own_name, f"Okay, I won't {pending.operation} - nothing was changed.",
+                payload={"handled_by": pending.mechanism, "confirmed": False},
+            )
+        if not reply.endswith("?") and _says(reply, _CONFIRM_WORDS):
+            sessions.clear_confirmation(agent_key)
+            runner = _CONFIRMED_ACTIONS.get(pending.mechanism)
+            if runner is None:
+                return TaskResult.failure(
+                    request.task, request.own_name,
+                    f"Nothing can carry out '{pending.operation}' any more ({pending.mechanism} is not installed) - "
+                    "nothing was changed.",
+                )
+            return runner(request, dict(pending.payload))
+        return None
+
     if pending.steps:
         # GM-15: one confirmation covering an action on every member of a group.
         if _says(reply, _CANCEL_WORDS):
@@ -172,6 +193,19 @@ def _try_resolve_confirmation(
         return _communication_send(request, pending.party, pending.content)
 
     return None
+
+
+# The runners a confirmed "yes" can hand a mechanism's prepared step to, by
+# mechanism name - registered by each mechanism's own module, so this gate
+# never knows what deploying or supervising is.
+_CONFIRMED_ACTIONS: "dict[str, Any]" = {}
+
+
+def register_confirmed_action(mechanism: str, runner) -> None:
+    """``runner(request, payload) -> TaskResult`` carries out what a
+    ``PendingConfirmation(mechanism=..., payload=...)`` described, once the
+    person has said yes."""
+    _CONFIRMED_ACTIONS[str(mechanism)] = runner
 
 
 def _run_group_steps(request, pending: PendingConfirmation) -> TaskResult:
@@ -282,8 +316,8 @@ def guided_interaction_response(request) -> "TaskResult | None":
     if confirmation is not None:
         resolved = _try_resolve_confirmation(request, confirmation, sessions, agent_key)
         if resolved is not None:
-            return _credited(resolved, "entity_groups" if confirmation.steps
-                             else "connected_action" if confirmation.connection else "communication")
+            return _credited(resolved, confirmation.mechanism or ("entity_groups" if confirmation.steps
+                             else "connected_action" if confirmation.connection else "communication"))
         # Neither a clear yes nor a clear no - leave it pending, the
         # person may simply be saying something else first; fall through
         # exactly as an unresolved clarification already does below.

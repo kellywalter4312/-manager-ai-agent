@@ -69,16 +69,28 @@ def _connection(connections: Any, name: str) -> Any:
 # mechanism that consumes frames; the tick never knows what one is.
 FrameConsumer = Callable[[Any, Any, list], "str | None"]
 _FRAME_CONSUMERS: "dict[str, FrameConsumer]" = {}
+_STRUCTURED_CONSUMERS: "set[str]" = set()
 # Stream watches a live listener is already reading continuously - the tick
 # leaves them to it rather than opening a second listen.
 _LISTENED: "set[str]" = set()
 _LISTENED_LOCK = threading.Lock()
 
 
-def register_frame_consumer(name: str, consumer: FrameConsumer) -> None:
+def register_frame_consumer(name: str, consumer: FrameConsumer, *, structured: bool = False) -> None:
     """``consumer(watch, ecosystem, frames)`` receives the frames (``StreamItem``
-    with a payload) a watch declaring ``frames_to=name`` delivered."""
+    with a payload) a watch declaring ``frames_to=name`` delivered.
+    ``structured`` (GM-10): it also takes the stream's structured items (a
+    device's JSON events) - handed to it instead of being kept as raw
+    readings, because what they mean is the consumer's to say."""
     _FRAME_CONSUMERS[str(name)] = consumer
+    if structured:
+        _STRUCTURED_CONSUMERS.add(str(name))
+    else:
+        _STRUCTURED_CONSUMERS.discard(str(name))
+
+
+def takes_structured(name: str) -> bool:
+    return str(name or "") in _STRUCTURED_CONSUMERS
 
 
 def hand_over_frames(watch: Any, ecosystem: Any, frames: list) -> "str | None":

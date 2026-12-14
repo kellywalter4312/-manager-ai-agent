@@ -83,7 +83,21 @@ CONSEQUENTIAL_CAPABILITIES: frozenset[str] = frozenset(
      # GM-15: declaring a group, or an action confirmed on all its members.
      "entity_groups",
      # GM-06: declaring or changing a live view.
-     "live_view"}
+     "live_view",
+     # GM-05: declaring a zone, or a measured model reconstructed from a capture.
+     "spatial_model",
+     # GM-12: the owner's capture policy - consent, pause, retention, redaction.
+     "capture_policy",
+     # GM-07: a project created or a new version of one made.
+     "project_artifact",
+     # GM-14: a voice in a recording named by a person.
+     "speaker_separation",
+     # GM-08: an artifact published (or rolled back) to a declared destination.
+     "deployment",
+     # GM-11: device work started, paused, resumed, cancelled or recovered.
+     "supervised_task",
+     # GM-10: an anchor placed, or what an input stands for declared.
+     "spatial_interaction"}
 )
 
 # A hard cap on how many entries a single load keeps in memory / rewrites on
@@ -141,9 +155,11 @@ class ActionLogEntry:
         return f"{self.timestamp}  {self.actor:<12} {self.capability:<24} {verdict}"
 
 
-def load_action_log(path: "Path | str" = DEFAULT_ACTION_LOG_PATH) -> tuple[ActionLogEntry, ...]:
+def load_action_log(path: "Path | str | None" = None) -> tuple[ActionLogEntry, ...]:
     """Every entry on disk, oldest first - or an honestly empty tuple for
     a brand-new installation that has never taken a consequential action."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_ACTION_LOG_PATH if path is None else path
     path = Path(path)
     if not path.exists():
         return ()
@@ -166,7 +182,7 @@ def load_action_log(path: "Path | str" = DEFAULT_ACTION_LOG_PATH) -> tuple[Actio
 
 
 def record_action(
-    entry: ActionLogEntry, path: "Path | str" = DEFAULT_ACTION_LOG_PATH
+    entry: ActionLogEntry, path: "Path | str | None" = None
 ) -> tuple[ActionLogEntry, ...]:
     """Append one entry and persist the result, bounded to MAX_ENTRIES.
 
@@ -174,6 +190,8 @@ def record_action(
     project - the volume here (one entry per consequential action, not per
     conversational turn) is far too low to need anything else.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_ACTION_LOG_PATH if path is None else path
     existing = list(load_action_log(path))
     existing.append(entry)
     if len(existing) > MAX_ENTRIES:

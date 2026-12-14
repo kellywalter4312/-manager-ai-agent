@@ -67,6 +67,7 @@ from src.agents.tools.web_search import WebSearchTool  # noqa: E402
 from src.agents.tools.document_generation import DocumentGenerationTool  # noqa: E402
 from src.agents.tools.artifact_production import ArtifactProductionTool  # noqa: E402
 from src.agents.tools.artifact_runtime import ArtifactRuntimeTool
+from src.agents.tools.project import ProjectTool  # noqa: E402
 from src.agents.tools.code_assistant import CodeAssistantTool  # noqa: E402
 from src.agents.tools.image_intelligence import ImageIntelligenceTool  # noqa: E402
 from src.agents.tools.translation_output import TranslationOutputTool  # noqa: E402
@@ -211,6 +212,7 @@ logger = get_logger(__name__)
 from src.services.profile.profile import ProfileError  # noqa: E402
 from src.services.schedule.loader import load_schedule  # noqa: E402
 from src.utils.logging import configure_logging  # noqa: E402
+from src.config.owner_state import bind_owner_state  # noqa: E402
 
 HELP = """
   talk <what you want>     ask the Manager to do something
@@ -604,6 +606,9 @@ GOVERNED_BACKEND_FIELDS = {
     # GM-03: how things are found and followed in a picture or recording - an
     # owner choice for the same reason; it changes what is seen, never who.
     "perception_provider": "perception",
+    # GM-14: who spoke when - an owner choice; it changes what is heard as
+    # whose, never who anyone is.
+    "speaker_separation_provider": "speaker_separation",
 }
 
 
@@ -1206,9 +1211,37 @@ def _ecosystem_tools(runtime, settings: Settings, *, owner: str) -> list:
 
     tools.append(GroupTool(ecosystem, runtime.connections, owner_agent=owner, max_sensitivity=ceiling))
     tools.append(LiveViewTool(ecosystem, runtime.connections, owner_agent=owner, max_sensitivity=ceiling))
+    from src.agents.tools.spatial import SpatialTool
+    from src.agents.tools.supervision import SupervisionTool
+    from src.agents.tools.spatial_interaction import SpatialInteractionTool
+
+    # GM-10: anchors in space and what gestures, looks and points stand for.
+    tools.append(SpatialInteractionTool(ecosystem, owner_agent=owner))
+
+    # GM-11: long-running device work, supervised; every step that acts waits
+    # for a yes in the confirmation gate.
+    tools.append(SupervisionTool(ecosystem, runtime.connections, owner_agent=owner))
+    from src.agents.tools.speakers import SpeakerTool
+
+    # GM-14: who spoke when in a recording the agent holds, and the names a
+    # person gives those voices - through the owner's chosen separation axis.
+    tools.append(SpeakerTool(getattr(runtime, "speaker_separation", None), runtime.artifacts, ecosystem.root,
+                             owner_agent=owner))
+
+    # GM-05: where things are in real units, zones, and measured 3D models
+    # reconstructed from captures the agent holds.
+    tools.append(SpatialTool(ecosystem, runtime.artifacts, owner_agent=owner, max_sensitivity=ceiling))
     if owner == runtime.identity.name:
         # GM-13: the owner's rules are managed through the orchestrator only.
         tools.append(SensitivityTool(ecosystem, owner_agent=owner))
+        # GM-12: so is what may be captured and understood about their life.
+        from src.agents.tools.capture import CaptureTool
+
+        tools.append(CaptureTool(ecosystem, owner_agent=owner))
+        # GM-08: and what is published to the owner's destinations.
+        from src.agents.tools.deployment import DeploymentTool
+
+        tools.append(DeploymentTool(ecosystem.root, runtime.artifacts, runtime.connections, owner_agent=owner))
     return tools
 
 
@@ -1334,6 +1367,9 @@ def manager_tools(runtime, settings: Settings, config, agent_names=None, owner: 
             # (a browser today) is replaceable and no artifact kind gets a
             # runner of its own. Never modifies the artifact it runs.
             ArtifactRuntimeTool(runtime.artifacts, runtime.artifact_runtime, owner_agent=owner),
+            # GM-07: many files as one versioned artifact, run and tested
+            # through the same runtime axis.
+            ProjectTool(runtime.artifacts, runtime.artifact_runtime, owner_agent=owner),
             # Whole-ecosystem campaign: image transformation, enhancement,
             # reconstruction and comparison - an open technique registry read
             # from the governed config on every call, so a technique evolved in
@@ -1804,13 +1840,14 @@ def build(settings: Settings):
     actually reached from the real production entry point rather than
     only from a test.
 
-    **What this does not yet do.** This makes a selection made *before*
-    this process starts take effect *at* that start - restart, not live
-    reload. Changing an account while this Control Center is already
-    running still has no effect on it; the next command still only
-    writes the file. Live, in-session activation remains a separate,
-    unimplemented gap (see the ``provider`` command's own help text).
+    This makes a selection made *before* this process starts take effect
+    *at* that start. (Corrected 2026-12-14: this docstring used to say live,
+    in-session activation was unimplemented. It has existed since Pre-Stage-9
+    Campaign 4 - ``src/composition.py``'s ``rebind_reasoning`` and
+    ``rebind_backends`` rebind a running session in place, ledger L-01.)
     """
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
     accounts = load_credential_store(DEFAULT_ACCOUNTS_PATH)
     config = load_governed_config(DEFAULT_CONFIG_PATH)
     # Pre-Stage-9 Campaign 4: the reasoning backend the owner chose in the
@@ -1994,33 +2031,41 @@ def render_capabilities(centre: "ControlCenter") -> str:
 
     lines = ["CAPABILITIES - the real, current state, not what merely exists in code", ""]
 
+    # Audit D5 (2026-12-14): these rows need *model* reasoning, which a
+    # verified local model supplies as truly as a vendor one - slower and
+    # knowing less, and said so. They used to ask for FULL BRAIN only, so with
+    # the local model answering every one of them still read UNAVAILABLE.
+    thinks = brain.has_model_reasoning
+    if brain.is_full_brain:
+        mind = f"brain={brain.mode.label}"
+    elif brain.is_local_model:
+        mind = f"brain={brain.mode.label} - a small model on this machine, slower and less capable than a vendor model"
+    else:
+        mind = f"needs model reasoning - currently {brain.mode.label}: {brain.reason}"
+
     lines.append(_capability_row(
-        "General Knowledge", ready=brain.is_full_brain and runtime.knowledge.name != "null",
-        detail=(
-            f"knowledge source={runtime.knowledge.name}, brain={brain.mode.label}"
-            if brain.is_full_brain else
-            f"requires Full Brain (currently {brain.mode.label}: {brain.reason})"
-        ),
+        "General Knowledge", ready=thinks and runtime.knowledge.name != "null",
+        detail=f"knowledge source={runtime.knowledge.name}, {mind}",
     ))
     lines.append(_capability_row(
-        "Live Information", ready=brain.is_full_brain and permits("live_information") and runtime.live_info.name != "null",
-        detail=f"source={runtime.live_info.name}, brain={brain.mode.label}",
+        "Live Information", ready=thinks and permits("live_information") and runtime.live_info.name != "null",
+        detail=f"source={runtime.live_info.name}, {mind}",
     ))
     lines.append(_capability_row(
-        "Research", ready=brain.is_full_brain and permits("web_search") and runtime.live_info.name != "null",
+        "Research", ready=thinks and permits("web_search") and runtime.live_info.name != "null",
         detail=(
             f"web_search tool={'granted' if permits('web_search') else 'not granted'}, "
-            f"source={runtime.live_info.name}, brain={brain.mode.label}"
+            f"source={runtime.live_info.name}, {mind}"
         ),
     ))
     documents_name = runtime.knowledge.name
     lines.append(_capability_row(
         "Files: Text/PDF/Spreadsheet/Presentation",
-        ready=brain.is_full_brain and permits("knowledge_lookup") and documents_name != "null",
+        ready=thinks and permits("knowledge_lookup") and documents_name != "null",
         detail=(
             f"knowledge source={documents_name}"
             + (f" ({runtime.knowledge.directory})" if hasattr(runtime.knowledge, "directory") else "")
-            + f", brain={brain.mode.label}"
+            + f", {mind}"
         ),
     ))
     vision_capable = hasattr(runtime.provider, "analyze_image")
@@ -2050,13 +2095,13 @@ def render_capabilities(centre: "ControlCenter") -> str:
         ),
     ))
     lines.append(_capability_row(
-        "Document Generation", ready=brain.is_full_brain and permits("document_generation"),
-        detail=f"document_generation tool={'granted' if permits('document_generation') else 'not granted'}, brain={brain.mode.label}",
+        "Document Generation", ready=thinks and permits("document_generation"),
+        detail=f"document_generation tool={'granted' if permits('document_generation') else 'not granted'}, {mind}",
     ))
     # Multimodal workspace/artifact checkpoint: a real, persistent,
     # versioned artifact - genuinely READY with no Brain at all when
     # given already-structured content (Half-Brain safe), so this row's
-    # readiness reflects the tool grant alone, never brain.is_full_brain.
+    # readiness reflects the tool grant alone, never the Brain's mode.
     lines.append(_capability_row(
         "Artifact Workspace (documents, images/diagrams, audio, video)",
         ready=permits("artifact_production") or permits("media_production"),
