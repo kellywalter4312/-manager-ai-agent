@@ -21,7 +21,7 @@ class SpeakerNames:
     (``<ecosystem>/speaker_names.json``)."""
 
     def __init__(self, root: "Path | str") -> None:
-        self._document = DeclaredDocument(Path(root) / "speaker_names.json", key="names")
+        self._document = DeclaredDocument(Path(root) / "speaker_names.json", key="names", audit=True)
 
     def names(self, artifact_id: str) -> "dict[str, str]":
         return {i["label"]: i["name"] for i in self._document.load() if i.get("artifact_id") == artifact_id}

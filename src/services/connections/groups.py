@@ -86,7 +86,7 @@ class Group:
 
 class GroupRegistry:
     def __init__(self, root: "Path | str") -> None:
-        self._document = DeclaredDocument(Path(root) / "groups.json", key="groups")
+        self._document = DeclaredDocument(Path(root) / "groups.json", key="groups", audit=True)
 
     def all(self) -> "list[Group]":
         found = []

@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from src.services.audit.action_log import record_owner_state_write, unchanged_on_disk
 from src.services.credentials.account import CredentialStore, ProviderAccount
 
 # Deliberately its own file, alongside Gmail's own two - one axis's
@@ -103,7 +104,6 @@ def save_credential_store(store: CredentialStore, path: "Path | str | None" = No
     # P11X-05: read when called, so a location bound from Settings is the one used.
     path = DEFAULT_ACCOUNTS_PATH if path is None else path
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
 
     payload = {
         "accounts": [
@@ -121,7 +121,13 @@ def save_credential_store(store: CredentialStore, path: "Path | str | None" = No
             if (active := store.active(provider)) is not None
         },
     }
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    text = json.dumps(payload, indent=2)
+    # P11X-05: a save that changes nothing is not a write (and not audited).
+    if unchanged_on_disk(path, text):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    record_owner_state_write("credential_store")
 
 
 # ---------------------------------------------------------------------------

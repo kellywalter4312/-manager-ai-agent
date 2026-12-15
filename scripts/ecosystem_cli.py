@@ -199,7 +199,12 @@ def main(argv: "list[str] | None" = None) -> int:
     bind_owner_state(Settings.from_env())
     parser = build_parser()
     args = parser.parse_args(argv)
-    return args.func(args)
+    # P11X-05: an account added, chosen or revoked here is audited as the
+    # operator's write to the credential store.
+    from src.services.audit.action_log import owner_state_writes
+
+    with owner_state_writes("operator"):
+        return args.func(args)
 
 
 if __name__ == "__main__":

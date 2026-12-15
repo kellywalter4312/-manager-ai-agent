@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
 
+from src.services.audit.action_log import owner_state_writes
 from src.services.observations.store import utc_now
 from src.services.observations.watches import sample
 
@@ -151,7 +152,10 @@ def run_ecosystem_tick(ecosystem: Any, connections: Any, *, now: "datetime | Non
     if engine is not None:
         engine.subscribe(fired.append)
     try:
-        with _TICK_LOCK:
+        # P11X-05: the tick's own bookkeeping is never an owner-state write; if
+        # a step ever does change the owner's declarations, it is recorded as
+        # the tick's doing, not left unattributed.
+        with _TICK_LOCK, owner_state_writes("tick"):
             for name, step in list(_STEPS.items()):
                 try:
                     line = step(ecosystem, connections, now)

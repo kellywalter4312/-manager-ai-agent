@@ -739,6 +739,7 @@ def capability_engines(runtime: Runtime) -> "dict[str, bool]":
     media = getattr(runtime, "media", None)
     connections = getattr(runtime, "connections", None)
     names = getattr(connections, "names", ()) or ()
+    runner = getattr(runtime, "artifact_runtime", None)
     return {
         "live_information": real(getattr(runtime, "live_info", None)),
         "media": real(getattr(media, "narrator", None)) or real(getattr(media, "illustrator", None)),
@@ -746,7 +747,18 @@ def capability_engines(runtime: Runtime) -> "dict[str, bool]":
         "communication": real(getattr(runtime, "communication", None)),
         "speakers": real(getattr(runtime, "speaker_separation", None)),
         "connection": any(str(name) != "null" for name in (names() if callable(names) else names)),
+        # Phase 11 closure: an engine that runs artifacts in a browser is only
+        # one when a browser is really installed on this machine.
+        "artifact_runtime": real(runner) and (
+            str(getattr(runner, "name", "")) != "browser" or _browser_installed()
+        ),
     }
+
+
+def _browser_installed() -> bool:
+    from src.providers.browser.cdp_browser import find_browser_executable
+
+    return find_browser_executable() is not None
 
 
 def translate_for(runtime: Runtime) -> "Any | None":

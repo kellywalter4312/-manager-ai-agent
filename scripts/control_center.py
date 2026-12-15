@@ -52,6 +52,7 @@ from src.services.audit.action_log import (  # noqa: E402
     DEFAULT_ACTION_LOG_PATH,
     ActionLogEntry,
     load_action_log,
+    owner_state_writes,
     record_action,
     utc_now as audit_utc_now,
 )
@@ -458,6 +459,11 @@ HELP = """
                            REALITY in the inventory) - the record only,
                            never the component; refused while a change
                            is still active on it
+  ecosystem <component> retire yes|no
+                           end the record of a component that is no
+                           longer installed (a legacy id, a fixture's
+                           residue) - its history is kept; refused for
+                           anything installed
   ecosystem history [component]
                            every governed transition on record
   ecosystem memory <agent> a real, developmental memory snapshot
@@ -2328,6 +2334,20 @@ def filtered_manager_capabilities(
     return {name: cap for name, cap in MANAGER_CAPABILITIES.items() if name not in disabled}
 
 
+def _capability_facts(centre: "ControlCenter"):
+    """The Manager's live capability facts, or None when this Manager cannot
+    say (one built by hand) - then the listing shows no availability at all
+    rather than a guess."""
+    own_skills = getattr(getattr(centre, "manager", None), "own_skills", None)
+    facts = getattr(own_skills, "capability_facts", None)
+    if facts is None:
+        return None
+    try:
+        return facts()
+    except Exception:  # noqa: BLE001 - a listing never fails because availability could not be read
+        return None
+
+
 def run_capability_registry_command(centre: "ControlCenter", rest: str) -> str:
     """'capabilities list' / 'capabilities enable <name>' / 'capabilities
     disable <name>' - the registry-management counterpart to the
@@ -2343,10 +2363,22 @@ def run_capability_registry_command(centre: "ControlCenter", rest: str) -> str:
 
     if args[0] == "list":
         lines = ["CAPABILITY REGISTRY (governs what select_capability() may ever reach)", ""]
+        # Phase 11 closure: whether each enabled capability can do its work
+        # here and now - the same live facts "what can you do?" answers from
+        # (src/manager/capability_needs.py), so the two never disagree.
+        facts = _capability_facts(centre)
+        if facts is not None:
+            lines[1:1] = [f"availability is read from this running system now (brain: {facts.mode})", ""]
         for name in available_capabilities():
             state = "disabled" if name in disabled else "enabled"
             locked = " (cannot be disabled - a structural fallback)" if name in _UNDISABLEABLE_CAPABILITIES else ""
-            lines.append(f"  [{state:^8}] {name}{locked}")
+            now = ""
+            if facts is not None and name not in disabled:
+                from src.manager.capability_needs import availability
+
+                status, why = availability(name, facts)
+                now = f" - {status}" + (f": {why}" if why else "")
+            lines.append(f"  [{state:^8}] {name}{locked}{now}")
         lines.append("")
         lines.append("enable/disable with: capabilities enable|disable <name>")
         return "\n".join(lines)
@@ -3625,7 +3657,9 @@ def run_ecosystem_command(centre: "ControlCenter", rest: str) -> str:
             lines.extend(f"  {item.describe()}" for item in drift)
             lines.append(
                 "  Correct a stale record with 'ecosystem <component> reconcile yes' (the record only, "
-                "never the component); a change still active on it is undone with its own rollback."
+                "never the component); a change still active on it is undone with its own rollback. "
+                "A record whose component is gone is ended with 'ecosystem <component> retire yes' "
+                "(its history is kept)."
             )
         lines.append(
             "\nUse 'ecosystem <component-id>' for detail, 'ecosystem memory <agent>' for a "
@@ -3665,6 +3699,22 @@ def run_ecosystem_command(centre: "ControlCenter", rest: str) -> str:
         return _run_system_upgrade_command(centre, args[1:])
 
     component_id, *rest_args = args
+    if rest_args and rest_args[0].lower() == "retire":
+        # Phase 11 closure (P11X-04): ending a record whose component is gone.
+        # Decided on the id as recorded - before the legacy-id mapping below,
+        # which would otherwise address the installed Manager component when
+        # the stale record is a legacy Manager id.
+        if len(rest_args) < 2:
+            return "usage: ecosystem <component> retire yes|no"
+        drift = next((d for d in ecosystem_evolution.record_drift(state, components)
+                      if d.component_id == component_id), None)
+        result = ecosystem_evolution.retire(
+            state, component_id=component_id,
+            installed=any(c.component_id == component_id for c in components),
+            superseded_by=drift.superseded_by if drift is not None else "",
+            approved=rest_args[1].lower() in ("yes", "y", "true"), ledger_path=DEFAULT_LEDGER_PATH,
+        )
+        return f"{'OK' if result.success else 'FAILED'}: {result.reason}"
     component = next((c for c in components if c.component_id == component_id), None)
     if component is None:
         from src.services.evolution.inventory import MANAGER_COMPONENT_ID, is_manager_component
@@ -4039,6 +4089,13 @@ def classify_administrative_write(command: str) -> "tuple[bool, str]":
         return True, f"correct the ledger's record of '{parts[1]}' to what is actually installed"
 
     if (
+        verb == "ecosystem" and len(parts) >= 4 and parts[2].lower() == "retire"
+        and parts[3].lower() in ("yes", "y", "true")
+    ):
+        # Phase 11 closure (P11X-04): ending a record is governed the same way.
+        return True, f"retire the ledger's record of '{parts[1]}' (its history is kept)"
+
+    if (
         verb == "ecosystem" and len(parts) >= 5 and parts[1].lower() == "system"
         and parts[2].lower() == "upgrade" and parts[4].lower() in ("yes", "y", "true")
     ):
@@ -4246,9 +4303,28 @@ def run_command(
     the one real place both a terminal session and ``serve_ui.py``'s own
     ``route_command`` end up, so the identical command typed at either
     door is recorded by identical code, once. None (the default, and
-    every existing caller that does not pass this) records nothing -
-    unchanged behaviour for every caller that has not opted in.
+    every existing caller that does not pass this) records no such row.
+
+    Owner-state writes are audited whatever is passed (P11X-05, second
+    half): a write this command makes to the owner's state that its own
+    row does not record - no log was passed, a read that changed the
+    ledger's seeding, a row that says "failed" although something was
+    written - is recorded as ``owner_state.<store>`` by ``operator``, at
+    ``action_log_path`` or the location Settings names.
     """
+    with owner_state_writes("operator", action_log_path):
+        return _run_command(centre, command, columns, channel, conversation, action_log_path=action_log_path)
+
+
+def _run_command(
+    centre: ControlCenter,
+    command: str,
+    columns: int,
+    channel: Channel,
+    conversation: Conversation,
+    *,
+    action_log_path: "str | Path | None" = None,
+) -> str:
     command = command.strip()
     if not command:
         return ""

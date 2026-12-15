@@ -23,6 +23,16 @@ unknown or damaged persisted state fails safely and is never clobbered.
 **Serialised.** Every read-modify-write for one path runs under one
 in-process lock, so the live server's request threads and its background
 tick never interleave two updates to the same document.
+
+**Audited when it is a declaration (P11X-05).** A document constructed with
+``audit=True`` holds what the owner declared (watches, conditions, groups,
+views, zones, anchors, bindings, destinations, capture policy, sensitivity
+rules, speaker names); each write that changes it is reported to the action
+log as ``owner_state.<file stem>`` (``src/services/audit/action_log.py``).
+The documents the background tick keeps for itself - readings' state,
+condition state, events, capture progress, task progress, deployment history -
+are not declarations and are never audited. A save that would change nothing
+is not written at all.
 """
 
 from __future__ import annotations
@@ -32,6 +42,8 @@ import os
 import threading
 from pathlib import Path
 from typing import Any, Callable
+
+from src.services.audit.action_log import record_owner_state_write, unchanged_on_disk
 
 _LOCKS: "dict[str, threading.RLock]" = {}
 _LOCKS_GUARD = threading.Lock()
@@ -53,10 +65,12 @@ class DeclaredStoreError(RuntimeError):
 class DeclaredDocument:
     """One ``{"schema_version": N, "<key>": [...]}`` JSON file."""
 
-    def __init__(self, path: "Path | str", *, key: str = "items", schema_version: int = 1) -> None:
+    def __init__(self, path: "Path | str", *, key: str = "items", schema_version: int = 1,
+                 audit: bool = False) -> None:
         self.path = Path(path)
         self.key = key
         self.schema_version = int(schema_version)
+        self.audit = bool(audit)
         self.problem = ""
 
     # -- reading ---------------------------------------------------------
@@ -100,11 +114,16 @@ class DeclaredDocument:
     def _save_unlocked(self, items: "list[dict[str, Any]]") -> None:
         if self.problem:
             raise DeclaredStoreError(self.problem)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"schema_version": self.schema_version, self.key: list(items)}
+        text = json.dumps(payload, indent=2, sort_keys=True)
+        if unchanged_on_disk(self.path, text):
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        temporary.write_text(text, encoding="utf-8")
         os.replace(temporary, self.path)
+        if self.audit:
+            record_owner_state_write(self.path.stem)
 
     def update(self, change: "Callable[[list[dict[str, Any]]], Any]") -> Any:
         """Read, let ``change`` edit the list in place (returning whatever it

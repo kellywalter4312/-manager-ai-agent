@@ -181,7 +181,7 @@ class Zone:
 
 class _Registry:
     def __init__(self, path: Path, key: str, factory) -> None:
-        self._document = DeclaredDocument(path, key=key)
+        self._document = DeclaredDocument(path, key=key, audit=True)
         self._factory = factory
 
     def all(self) -> list:

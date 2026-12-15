@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.core.versioning import MigrationChain, MigrationUnavailable
+from src.services.audit.action_log import unchanged_on_disk
 from src.evolution import EvolutionLedger, EvolutionProposal, EvolutionStatus, RiskLevel
 
 DEFAULT_LEDGER_PATH = Path("data") / "evolution" / "state.json"
@@ -217,7 +218,6 @@ def save_evolution_state(state: EvolutionState, path: "Path | str | None" = None
     # P11X-05: read when called, so a location bound from Settings is the one used.
     path = DEFAULT_LEDGER_PATH if path is None else path
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -230,8 +230,16 @@ def save_evolution_state(state: EvolutionState, path: "Path | str | None" = None
             "history": [entry.to_dict() for entry in state.history],
         },
     }
+    text = json.dumps(payload, indent=2)
+    # A save that changes nothing - every read of the inventory saves its
+    # component seeding - is not written. (This ledger is not in the action
+    # log's owner-state audit, P11X-05: every governed transition is already
+    # recorded here, in its own history, by the code that makes it.)
+    if unchanged_on_disk(path, text):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
     # Atomic: a temporary file, then os.replace - so a failure part-way
     # through leaves the previous complete ledger, never half of a new one.
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    temporary.write_text(text, encoding="utf-8")
     os.replace(temporary, path)

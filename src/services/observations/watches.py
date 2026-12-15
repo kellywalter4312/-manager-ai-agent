@@ -139,7 +139,7 @@ class WatchRegistry:
 
     def __init__(self, root: "Path | str") -> None:
         root = Path(root)
-        self._document = DeclaredDocument(root / "watches.json", key="watches")
+        self._document = DeclaredDocument(root / "watches.json", key="watches", audit=True)
         self._state = DeclaredDocument(root / "watch_state.json", key="state")
 
     @property

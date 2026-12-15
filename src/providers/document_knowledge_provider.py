@@ -65,7 +65,7 @@ import re
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from src.core.contracts import tokenize
+from src.core.contracts import STOPWORDS, tokenize
 from src.providers.knowledge import (
     KnowledgeExcerpt,
     KnowledgeResult,
@@ -259,14 +259,27 @@ class DocumentKnowledgeProvider(KnowledgeSourceProvider):
         if not text:
             raise ValueError("query must not be empty")
 
-        wanted = tokenize(text)
         # One shared word is a coincidence; two is a reason to quote a
         # passage. Derived from the query rather than fixed, so a
-        # one-word question still works - and expressed as a threshold
-        # rather than as a list of words to ignore, because a stop-word
-        # list is a list of English facts this project has no business
-        # holding.
-        threshold = min(2, len(wanted)) or 1
+        # one-word question still works.
+        #
+        # Phase 11 closure (P11-G-08, 2026-12-14), two corrections to what
+        # counts as a shared word:
+        #   * a function word is never evidence - "what is a zorblax?" quoted
+        #     an unrelated passage because both said "is" and "a". The words
+        #     are the one shared plain-language vocabulary beside ``tokenize``
+        #     (``STOPWORDS``), not a list held here;
+        #   * the word a question ends on is what it is about ("teach me about
+        #     Zorblax", "tell me about tea"), so a passage that names it is
+        #     quoted on that word alone - the boundary REC-07 recorded, where
+        #     a rare name in the person's own material was never found because
+        #     the rest of the request ("teach", "about") was not in it.
+        # Still token overlap, still deterministic: no meaning is guessed.
+        wanted = frozenset(word for word in tokenize(text) if word not in STOPWORDS)
+        threshold = min(2, len(wanted))
+        subject = next(
+            (word for word in reversed(re.findall(r"[a-z0-9]+", text.lower())) if word not in STOPWORDS), None
+        )
 
         scored: list[tuple[int, str, int, KnowledgeExcerpt]] = []
         for path in self.documents():
@@ -279,8 +292,9 @@ class DocumentKnowledgeProvider(KnowledgeSourceProvider):
             # the honest trade this module's own docstring already states.
             is_spreadsheet = path.suffix.lower() in _SPREADSHEET_SUFFIXES
             for index, paragraph in self._paragraphs(path):
-                overlap = len(wanted & tokenize(paragraph))
-                if overlap < threshold and not is_spreadsheet:
+                shared = wanted & tokenize(paragraph)
+                overlap = len(shared)
+                if not is_spreadsheet and (not shared or (overlap < threshold and subject not in shared)):
                     continue
                 scored.append(
                     (

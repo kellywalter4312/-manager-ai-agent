@@ -123,7 +123,7 @@ def widget_label(widget: Mapping[str, Any]) -> str:
 
 class LiveViewRegistry:
     def __init__(self, root: "Path | str") -> None:
-        self._document = DeclaredDocument(Path(root) / "views.json", key="views")
+        self._document = DeclaredDocument(Path(root) / "views.json", key="views", audit=True)
 
     def all(self) -> "list[LiveView]":
         found = []

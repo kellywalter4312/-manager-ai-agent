@@ -40,6 +40,7 @@ from src.services.sessions.store import SessionStore, default_session_store
 from src.services.audit.action_log import (
     CONSEQUENTIAL_CAPABILITIES,
     ActionLogEntry,
+    owner_state_writes,
     record_action,
     utc_now as audit_utc_now,
 )
@@ -189,11 +190,16 @@ def exchange(
     interaction = getattr(bound_ecosystem(), "interaction", None)
     if interaction is not None:
         words = interaction.resolve_deixis(words)
-    with requested_sensitivity(level):
-        return _exchange(
+    # P11X-05: whatever this turn writes to the owner's state is audited - in
+    # the turn's own row when it is a consequential action, otherwise as
+    # owner_state.<store> under whoever handled it.
+    with requested_sensitivity(level), owner_state_writes("conversation", action_log_path) as written:
+        turn = _exchange(
             channel, conversation, words, said=request, level=level, addressed=addressed, speak=speak,
             action_log_path=action_log_path, sessions=sessions,
         )
+        written.actor = getattr(turn, "handled_by", "") or written.actor
+        return turn
 
 
 def _exchange(

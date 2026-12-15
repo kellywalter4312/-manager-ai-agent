@@ -254,6 +254,63 @@ def reconcile(
     return StepResult(True, f"the record of '{component_id}' now matches what is installed: {detail}", None, state)
 
 
+def retire(
+    state: EvolutionState,
+    *,
+    component_id: str,
+    installed: bool,
+    superseded_by: str = "",
+    approved: bool,
+    ledger_path=None,
+) -> StepResult:
+    """RETIRE: end the ledger's record of a component that is no longer
+    installed - the record only; its history is kept.
+
+    ``reconcile`` corrects a record to what is installed and so, rightly,
+    refuses a record whose component is gone ("a record cannot be pointed at
+    nothing"). That left such a record - a legacy id whose component is
+    recorded under another id now, a fixture's residue - listed as drift with
+    no governed way to end it (P11X-04). Retiring removes it from the current
+    versions and writes one history entry naming what it recorded, so the
+    ledger says when, and what, it stopped tracking; earlier history and any
+    proposal that named it are untouched. Refused for an installed component
+    (``reconcile`` is the way to correct its record), when an active change
+    holds the record, when the ledger holds no such record, and without
+    explicit approval. Nothing installed is touched."""
+    ledger_path = DEFAULT_LEDGER_PATH if ledger_path is None else ledger_path
+    recorded = state.ledger.version_of(component_id)
+    if recorded is None:
+        return StepResult(False, f"the ledger holds no record of '{component_id}' to retire", None, state)
+    if installed:
+        return StepResult(
+            False,
+            f"'{component_id}' is installed - its record is corrected with 'reconcile', never retired",
+            None, state,
+        )
+    holding = sorted(
+        p.proposal_id for p in state.proposals.values()
+        if p.target == component_id and state.ledger.is_proposal_active(p.proposal_id)
+    )
+    if holding:
+        return StepResult(
+            False,
+            f"'{', '.join(holding)}' is active on '{component_id}' - its own governed rollback ends it; "
+            "the record is not removed underneath it",
+            None, state,
+        )
+    if not approved:
+        return StepResult(False, "not approved - nothing was changed", None, state)
+    versions = dict(state.ledger.current_versions)
+    del versions[component_id]
+    state = state.with_ledger(EvolutionLedger(current_versions=versions, active_proposals=state.ledger.active_proposals))
+    why = (f"this component is recorded as '{superseded_by}' now" if superseded_by
+           else "nothing by this id is installed")
+    detail = f"record retired: it said '{recorded}'; {why} (nothing installed was changed)"
+    state = _record(state, component_id, "(record)", "recorded", "retired", detail)
+    state = _persist(state, ledger_path)
+    return StepResult(True, f"the record of '{component_id}' is retired - {detail}", None, state)
+
+
 def propose(
     state: EvolutionState,
     *,

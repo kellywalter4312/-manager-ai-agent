@@ -175,7 +175,7 @@ class InputEvent:
 
 class _Registry:
     def __init__(self, path: Path, key: str, factory, id_field: str) -> None:
-        self._document = DeclaredDocument(path, key=key)
+        self._document = DeclaredDocument(path, key=key, audit=True)
         self._factory = factory
         self._id = id_field
 

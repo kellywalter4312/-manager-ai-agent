@@ -155,8 +155,8 @@ class SensitivityPolicy:
     (``sensitivity.json`` under the ecosystem root)."""
 
     def __init__(self, root: "Path | str") -> None:
-        self._rules = DeclaredDocument(Path(root) / "sensitivity.json", key="rules")
-        self._settings = DeclaredDocument(Path(root) / "sensitivity_settings.json", key="settings")
+        self._rules = DeclaredDocument(Path(root) / "sensitivity.json", key="rules", audit=True)
+        self._settings = DeclaredDocument(Path(root) / "sensitivity_settings.json", key="settings", audit=True)
 
     # -- rules -------------------------------------------------------------
 

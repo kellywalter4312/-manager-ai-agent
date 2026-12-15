@@ -47,6 +47,8 @@ ENGINE_WORDING = {
     "communication": "a messaging backend - none is implemented yet",
     "speakers": "a speaker-separation backend (provider speaker_separation_provider use voiceprint)",
     "connection": "a declared connection (services <name> declare ...)",
+    "artifact_runtime": ("an engine that runs what is made - the browser runtime with an installed "
+                         "Chromium-based browser (provider artifact_runtime use browser)"),
 }
 
 
@@ -120,7 +122,7 @@ CAPABILITY_NEEDS: "dict[str, Needs]" = {
     "revise_artifact": Needs(tools=("artifact_production",), model=MODEL_DEEPENS),
     "revise_diagram": Needs(tools=("artifact_production",), model=MODEL_DEEPENS),
     "roster_report": Needs(),
-    "run_artifact": Needs(tools=("artifact_runtime",)),
+    "run_artifact": Needs(tools=("artifact_runtime",), engine="artifact_runtime"),
     "select_voice": Needs(model=MODEL_DEEPENS),
     "sensitivity_rules": Needs(tools=("sensitivity",)),
     "series_analysis": Needs(tools=("observation",)),

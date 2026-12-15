@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from src.services.audit.action_log import record_owner_state_write, unchanged_on_disk
 from src.providers.service_descriptor import ServiceDescriptor, ServiceOperation, ServiceParameter
 
 # Its own file, alongside credentials' own two - one axis's declared
@@ -114,7 +115,6 @@ def save_service_registry(
     # P11X-05: read when called, so a location bound from Settings is the one used.
     path = DEFAULT_SERVICES_PATH if path is None else path
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": SCHEMA_VERSION,
         "services": [
@@ -141,7 +141,13 @@ def save_service_registry(
             for descriptor in sorted(registry.values(), key=lambda d: d.name)
         ],
     }
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    text = json.dumps(payload, indent=2)
+    # P11X-05: a save that changes nothing is not a write (and not audited).
+    if unchanged_on_disk(path, text):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    record_owner_state_write("service_registry")
 
 
 def declare_service(

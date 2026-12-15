@@ -5,7 +5,38 @@ verified.** `main` stays at the verified Phase 11 state (`f8892f5` + the
 current-state documentation). Whether and when this branch merges is the
 owner's decision.
 
-## 2026-12-14 (second pass) - N1-N4 and P11X-05 (read this first)
+## 2026-12-15 - Phase 11 final closure (read this first)
+
+The owner's instruction of 2026-12-14 was to finish every outstanding Phase 11
+item, connect and verify, then commit, push and merge. A usage limit stopped
+the work part way; it resumed on 2026-12-15 from the recorded checkpoint.
+Backups: `../alfred-os-backups/20261214T201728Z_gm-mechanisms-wip_at-4f2cc51_before-phase11-closure/`
+(at `4f2cc51`) and `../alfred-os-backups/20261215T084435Z_gm-mechanisms-wip_at-4f2cc51_uncommitted-phase11-closure-wip/`
+(the uncommitted work), both verified. Ledger **P11Y**, `ARCHITECTURE.md` 58.
+
+- **Owner-state writes are audited by default** (the open half of P11X-05).
+  The stores report their own writes; a door's own row covers what its action
+  wrote; anything not covered is recorded as `owner_state.<store>` under the
+  door's actor or `direct`. A save that changes nothing is not written.
+- **`ecosystem <component> retire yes`** ends a ledger record whose component
+  is gone, keeping its history. Rehearsed on a copy of the production ledger
+  for `alfred` and `connection.reservablething`. **Production not changed:**
+  that needs the owner's yes.
+- **P11-G-08:** a passage naming the word a request ends on is found, and
+  function words are never evidence. With the local model, "teach me about X" is answered from the
+  person's document; in Half Brain it still only says it cannot reason.
+- **`capabilities list`** shows live availability, from the same facts as
+  "what can you do?"; running an artifact needs an installed browser.
+- **`data/.gitkeep`** restored to its committed empty content. The
+  2026-10-29 change had no function; its cause is not provable.
+
+Full suite (copy without the owner's local files): **9034 passed, 41 skipped,
+0 failed**. Served page: 45/45 in Half Brain (real Edge, a restart), 9/10 with
+the real local model (the tenth was the check's own wrong expectation about
+the first turn). Production `data/` unchanged apart from `.gitkeep`. Formal
+Phase 11 closure waits for the owner's approval of the dispositions in P11Y.
+
+## 2026-12-14 (second pass) - N1-N4 and P11X-05
 
 A verified backup of the whole working tree was taken before any change
 (`../alfred-os-backups/20261214T184220Z_gm-mechanisms-wip_before-N1-N4-P11X05/`,

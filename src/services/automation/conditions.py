@@ -291,7 +291,7 @@ class Event:
 
 class ConditionRegistry:
     def __init__(self, root: "Path | str") -> None:
-        self._document = DeclaredDocument(Path(root) / "conditions.json", key="conditions")
+        self._document = DeclaredDocument(Path(root) / "conditions.json", key="conditions", audit=True)
         self._state = DeclaredDocument(Path(root) / "condition_state.json", key="state")
 
     def all(self) -> "list[Condition]":

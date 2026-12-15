@@ -1561,6 +1561,7 @@
                 <option value="reject">run (reject)</option>
                 <option value="rollback">rollback (approve)</option>
                 <option value="reconcile">reconcile record (approve)</option>
+                <option value="retire">retire record of a removed component (approve)</option>
               </select>
             </div>
             <div class="mgmt-row">
@@ -5530,6 +5531,7 @@
         else if(action === "reject") command = "ecosystem " + component + " run " + args + " no";
         else if(action === "rollback") command = "ecosystem " + component + " rollback " + args + " yes";
         else if(action === "reconcile") command = "ecosystem " + component + " reconcile yes";
+        else if(action === "retire") command = "ecosystem " + component + " retire yes";
         if(command) runCommand(command);
       });
     }

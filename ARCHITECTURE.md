@@ -13623,3 +13623,68 @@ Full suite on a copy without the owner's local files: 8998 passed, 41 skipped,
 `MANAGER_*` (20/20 checks, real headless Edge, persistence across a restart),
 the CLI as a script (moved and default locations), and N1 with the real local
 model (4/4). Production `data/` untouched.
+
+
+## 58. Phase 11 final closure (2026-12-14/15, branch `gm-mechanisms-wip`)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P11Y. A second verified backup was
+taken at `4f2cc51` before any change; the work was stopped part way by a usage
+limit and resumed on 2026-12-15 from the recorded checkpoint, after a third
+verified backup of the uncommitted work.)*
+
+### 58.1 The general idea behind each change
+
+- **A store answers for its own writes (P11X-05, second half).** Until now an
+  owner-state write was recorded only when the caller of a door passed an
+  action log; a probe or a script that called a store directly left no trail
+  (P11X-03). The owner-state stores now report every write that changes what
+  is on disk (`record_owner_state_write`), and a door frames its work with
+  `owner_state_writes(actor)`. The door's own row, when it says the action
+  succeeded, *is* the record of what the action wrote - one action, one row.
+  When the door writes no row, or its row says "failed" although state
+  changed, each store written is recorded under the door's actor; with no
+  door at all, under `direct`. A save that would change nothing is not
+  written, so reading never produces a row and never moves a modification
+  time - which also ended the evolution ledger being rewritten by every
+  inventory read. The evolution ledger, memory, sessions, artifacts and the
+  tick's own bookkeeping are deliberately not in this audit: each either
+  keeps its own history or is not an owner's decision.
+- **Ending a record is a governed step, distinct from correcting one
+  (P11X-04).** `reconcile` points a record at what is installed and so must
+  refuse a record whose component is gone. `retire` is the other half: it
+  ends such a record, writes one history entry naming what the record said,
+  and touches nothing installed. It is refused for anything installed, for a
+  record an active change still holds, and without approval; it is
+  confirmed and audited like every administrative write.
+- **The subject of a request is evidence by itself (P11-G-08).** Retrieval
+  stays token overlap and deterministic. Two corrections: a function word is
+  never a shared word, and the word a request ends on is its subject, so a
+  passage naming it is quoted on that word alone. Routing is unchanged:
+  "teach me about X" remains open conversation's, which gathers the same
+  evidence for the Brain.
+- **One source of availability (capability reporting).** The Control
+  Center's `capabilities list` and "what can you do?" read the same declared
+  needs (`src/manager/capability_needs.py`) against the same live facts, so
+  they cannot disagree. An engine that runs artifacts in a browser counts
+  only when a browser is installed.
+
+### 58.2 Verified
+
+Full suite on a copy without the owner's local files: 9034 passed, 41 skipped,
+0 failed. Runtime: the served page with every owner-state location moved by
+`MANAGER_*` and the ledger seeded from a copy of production - 45/45 checks in
+Half Brain (the access gate, audit by default through every door, a real
+loopback device, the retire rehearsal, a project opened from the page, real
+headless Edge, a restart) and 9/10 with the real local model, the tenth being
+the check's own wrong expectation that the very first turn says LOCAL MODEL.
+Production `data/` unchanged apart from `data/.gitkeep`, restored to empty.
+
+### 58.3 Phase 11 and what follows
+
+The authorised Phase 11 software work is complete, integrated and runtime
+verified on this branch. Formal closure waits for the owner's approval of the
+dispositions listed in ledger P11Y ("Phase 11 closure assessment"): the two
+production ledger records, P11-G-08's "teach me" routing, the working-directory
+defaults, P11V-D6 without a door-level run, and the move of P11F-17's
+limitations and the communication backend to later phases. Nothing is
+production verified. The order stands: 11 -> 13 -> 14 -> 15 -> 12, Phase 12 last.

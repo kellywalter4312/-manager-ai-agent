@@ -50,6 +50,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
+from src.services.audit.action_log import record_owner_state_write, unchanged_on_disk
+
 SCHEMA_VERSION = 1
 
 SESSION_COOKIE = "door_session"
@@ -133,10 +135,15 @@ class AccessStore:
         return data
 
     def _save(self, data: dict) -> None:
+        text = json.dumps(data, indent=2)
+        if unchanged_on_disk(self._path, text):
+            return
         self._path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self._path.with_name(self._path.name + ".tmp")
-        temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        temporary.write_text(text, encoding="utf-8")
         os.replace(temporary, self._path)
+        # P11X-05: the owner's code and the device tokens are owner state.
+        record_owner_state_write("access")
 
     # -- the owner's code -------------------------------------------------
 

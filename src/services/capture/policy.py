@@ -69,7 +69,7 @@ class CapturePolicyState:
 
 class CapturePolicy:
     def __init__(self, root: "Path | str") -> None:
-        self._document = DeclaredDocument(Path(root) / "capture_policy.json", key="policy")
+        self._document = DeclaredDocument(Path(root) / "capture_policy.json", key="policy", audit=True)
 
     def _raw(self) -> dict:
         items = self._document.load()

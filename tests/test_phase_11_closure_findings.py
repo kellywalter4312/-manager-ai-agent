@@ -150,7 +150,8 @@ class TestN2WhatICanDo:
         from src.composition import capability_engines
 
         engines = capability_engines(System(tmp_path).runtime)
-        assert set(engines) == {"live_information", "media", "transcription", "communication", "speakers", "connection"}
+        assert set(engines) == {"live_information", "media", "transcription", "communication", "speakers", "connection",
+                                "artifact_runtime"}
         assert engines["communication"] is False and engines["connection"] is False
 
 

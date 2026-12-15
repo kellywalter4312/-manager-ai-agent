@@ -284,6 +284,18 @@ def _sessions_in_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(session_store, "DEFAULT_SESSIONS_DIR", tmp_path / "sessions")
 
 
+@pytest.fixture(autouse=True)
+def _owner_state_audit_in_tmp(_owner_state_bindings_restored, tmp_path, monkeypatch):
+    """P11X-05, second half: every owner-state write is audited by default, at
+    the action log Settings names (src/services/audit/action_log.py). Each test
+    keeps that log in its own temporary directory - a test that writes owner
+    state through no door records it here, never in the owner's data/audit.
+    A test that passes its own log path keeps using that one."""
+    import src.services.audit.action_log as action_log
+
+    monkeypatch.setattr(action_log, "DEFAULT_ACTION_LOG_PATH", tmp_path / "owner_state_audit" / "action_log.json")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _no_network():
     """Make any outbound connection a loud failure for the whole session.

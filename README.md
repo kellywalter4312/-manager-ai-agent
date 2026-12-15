@@ -66,10 +66,14 @@ others.
 - **Agents.** Alfred, the Arthur email specialist, and owner-defined
   specialists created as data. Delegation, multi-agent discussions, shared
   context and persisted sessions.
-- **Capabilities and governance.** 69 Manager capabilities; each declares who
-  may hold it (every agent / grantable / manager-only). The owner grants.
-  Admin writes are audited. Changes to the ecosystem go through governed
-  evolution (propose -> apply -> rollback, with a ledger).
+- **Capabilities and governance.** 70 Manager capabilities; each declares who
+  may hold it (every agent / grantable / manager-only) and what it needs to
+  run, so "what can you do?" and `capabilities list` report what is
+  available here and now. The owner grants. Admin writes are audited, and so
+  is every write to the owner's own state (configuration, credentials,
+  connections, access, declarations) whichever door it came through.
+  Changes to the ecosystem go through governed evolution (propose -> apply
+  -> rollback -> retire a record, with a ledger).
 - **Connections.** One generalized connection mechanism: an entity (a device,
   a service, a site) is declared or discovered from its own OpenAPI
   document, not hardcoded.

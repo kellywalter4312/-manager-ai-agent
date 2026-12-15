@@ -77,7 +77,7 @@ class Destination:
 
 class DestinationRegistry:
     def __init__(self, root: "Path | str") -> None:
-        self._document = DeclaredDocument(Path(root) / "destinations.json", key="destinations")
+        self._document = DeclaredDocument(Path(root) / "destinations.json", key="destinations", audit=True)
 
     def all(self) -> "list[Destination]":
         found = []

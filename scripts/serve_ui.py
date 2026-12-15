@@ -188,7 +188,7 @@ from scripts.exchange import (  # noqa: E402
 )
 from src.control_center.ecosystem_commands import MECHANISM_VERBS  # noqa: E402
 from src.services.access.door import AccessStore, DoorGate, host_headers  # noqa: E402
-from src.services.audit.action_log import DEFAULT_ACTION_LOG_PATH, load_action_log  # noqa: E402
+from src.services.audit.action_log import DEFAULT_ACTION_LOG_PATH, load_action_log, owner_state_writes  # noqa: E402
 from scripts.export_ui import render  # noqa: E402
 from src.config.settings import Settings  # noqa: E402
 from src.channels.channel import speakable  # noqa: E402
@@ -2047,7 +2047,10 @@ def build_door_gate(settings: Settings, *, host: str, port: int, https: bool = F
     was issued now (first start, or ``--new-access-code``) - else None. The
     code is shown once and kept only as a salted hash."""
     store = AccessStore(settings.access_path)
-    code = store.issue_owner_code() if (new_code or not store.has_owner_code()) else None
+    # P11X-05: issuing the owner's code is an owner-state write, made by the
+    # person starting the server.
+    with owner_state_writes("operator"):
+        code = store.issue_owner_code() if (new_code or not store.has_owner_code()) else None
     gate = DoorGate(store=store, allowed_hosts=host_names_for(host, port, tls_hosts), secure=https)
     return gate, code
 
