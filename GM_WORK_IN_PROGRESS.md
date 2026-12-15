@@ -32,11 +32,16 @@ Backups: `../alfred-os-backups/20261214T201728Z_gm-mechanisms-wip_at-4f2cc51_bef
   "what can you do?"; running an artifact needs an installed browser.
 - **`data/.gitkeep`** restored to its committed empty content. The
   2026-10-29 change had no function; its cause is not provable.
+- **A refusal at the served door can no longer be lost** (P11Y-08). The
+  full suite on the merged `main` caught a race: a refused request's unread
+  body made Windows reset the connection, sometimes before the 401/403/415
+  arrived. The body is now drained (bounded, never parsed) before closing.
 
 Full suite (copy without the owner's local files): **9034 passed, 41 skipped,
 0 failed**. Served page: 45/45 in Half Brain (real Edge, a restart), 9/10 with
 the real local model (the tenth was the check's own wrong expectation about
-the first turn). Production `data/` unchanged apart from `.gitkeep`. Formal
+the first turn). After the P11Y-08 repair: full suite **9035 passed, 41 skipped, 0 failed**; served
+page 45/45 in Half Brain (real Edge, a restart). Production `data/` unchanged apart from `.gitkeep`. Formal
 Phase 11 closure waits for the owner's approval of the dispositions in P11Y.
 
 ## 2026-12-14 (second pass) - N1-N4 and P11X-05

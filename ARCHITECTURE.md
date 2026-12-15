@@ -13725,6 +13725,11 @@ verified backup of the uncommitted work.)*
   needs (`src/manager/capability_needs.py`) against the same live facts, so
   they cannot disagree. An engine that runs artifacts in a browser counts
   only when a browser is installed.
+- **A refusal must arrive (P11Y-08).** The gate still decides before a byte
+  of a body is read. But closing a connection over unread input resets it,
+  and a reset can overtake the refusal already sent. So every path that
+  answers without reading the body now drains it afterwards - bounded in
+  bytes and seconds, discarded, never parsed - before the connection closes.
 
 ### 58.2 Verified
 
@@ -13736,6 +13741,8 @@ loopback device, the retire rehearsal, a project opened from the page, real
 headless Edge, a restart) and 9/10 with the real local model, the tenth being
 the check's own wrong expectation that the very first turn says LOCAL MODEL.
 Production `data/` unchanged apart from `data/.gitkeep`, restored to empty.
+After the P11Y-08 repair, found by the full suite on the merged `main`: full
+suite **9035 passed, 41 skipped, 0 failed**; served page 45/45 in Half Brain (real Edge, a restart).
 
 ### 58.3 Phase 11 and what follows
 

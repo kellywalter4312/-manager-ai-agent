@@ -335,3 +335,28 @@ class TestOverTheWire:
         assert status == 200, body
         assert client("GET", "/snapshot.json", headers={"Authorization": f"Bearer {token}"})[0] == 403
         assert client("POST", "/command", {"command": "status"}, bearer)[0] == 403
+
+    def test_a_refusal_always_reaches_the_client(self, served):
+        """Phase 11 closure (2026-12-15, ledger P11Y-08). The gate refuses before
+        a byte of the body is read - and the door then closed the connection with
+        that body still unread. A socket closed over unread input is reset, not
+        closed, and on Windows the reset could overtake the refusal: the client
+        saw 'connection aborted' instead of its 401/403/415 (found as a 1-in-15
+        failure of the test above). A refused body is now drained - bounded,
+        discarded, never parsed - before the connection closes. A body of this
+        size made the old door fail on the first request."""
+        bulky = b"x" * (256 * 1024)
+        refusals = (
+            {"Content-Type": "text/plain", "Origin": "http://attacker.example"},
+            {"Content-Type": "application/json", "Origin": "http://attacker.example"},
+            {"Content-Type": "application/json"},
+            {"Content-Type": "application/json", "Host": "attacker.example"},
+        )
+        for _ in range(5):
+            for headers in refusals:
+                status, _h, body = served.client("POST", "/message", bulky, headers)
+                assert status in (401, 403, 415, 421), (headers, status)
+                assert json.loads(body)["error"]
+            status, _h, _b = served.client("POST", "/no-such-door", bulky, {"Content-Type": "application/json"})
+            assert status == 404
+        assert served.lamp.state.get("on", True) is True
