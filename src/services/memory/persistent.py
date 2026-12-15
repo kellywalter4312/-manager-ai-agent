@@ -258,6 +258,7 @@ class PersistentMemory(Memory):
                 created_at=datetime.fromisoformat(entry["created_at"]),
                 id=entry["id"],
                 source=entry.get("source", ""),
+                person=entry.get("person", ""),
             )
         except (KeyError, TypeError, ValueError, MemoryStoreError):
             return None
@@ -321,6 +322,10 @@ class PersistentMemory(Memory):
             # temporal stage that comes later reads this; nothing here does.
             "created_at": record.created_at.isoformat(),
             "source": record.source,
+            # Phase 13: written only for someone other than the installation
+            # owner, so an owner's record - every record before people were
+            # modelled, and every one since - keeps exactly its old shape.
+            **({"person": record.person} if record.person else {}),
         }
 
     def _migrate_or_quarantine(self, raw: dict[str, Any], version: Any) -> dict[str, Any] | None:

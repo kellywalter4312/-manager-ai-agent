@@ -138,7 +138,7 @@ def _memory_view(agent_name: str, memory: Any, owner: str) -> MemoryView:
     name is reported because "this disappears when the process exits" is
     genuinely useful to a person; the file layout is not, and is left out.
     """
-    backend = type(memory).__name__
+    backend = memory.__class__.__name__  # the backend, through a person-scoped view
     durable = backend == "PersistentMemory"
 
     try:

@@ -1531,6 +1531,7 @@ class SpecialistCapabilities:
         self._manager = manager
         self._channel = channel
         self._conversation = conversation
+        self._room = None
         self._tools: "dict[str, ToolSet]" = {}
         # The capability this handler last actually chose, per agent, keyed by
         # the task it chose it for - the specialist-side counterpart of
@@ -1538,6 +1539,11 @@ class SpecialistCapabilities:
         # ``selected_capability_for`` below; see that method's own docstring
         # for what depended on it and was wrong without it.
         self._last_selected: "dict[str, tuple[str, str]]" = {}
+
+    def bind_room(self, room) -> None:
+        """Phase 13: which room a specialist's request reads its history and
+        shared files from - the acting person's, read when the request is made."""
+        self._room = room
 
     def rebind_runtime(self, runtime) -> None:
         """A live backend or reasoning switch: every specialist's tools are
@@ -1681,7 +1687,7 @@ class SpecialistCapabilities:
 
         skills = self._manager.own_skills
         runtime = self._runtime
-        conversation = self._conversation
+        conversation = self._room() if self._room is not None else self._conversation
         channel = self._channel
         translate = getattr(skills, "_translate", None) if skills is not None else None
         return CapabilityRequest(
@@ -1953,19 +1959,10 @@ def build(settings: Settings):
             governed = load_governed_config(DEFAULT_CONFIG_PATH)
             return int(governed.get(CAPABILITY_GENERAL_CONVERSATION, DEFAULT_CONVERSATION_HISTORY_LIMIT))
 
-        manager.own_skills.bind_conversation_history(
-            lambda: [f"{u.speaker}: {u.text}" for u in conversation.latest(_history_limit())]
-            if len(conversation)
-            else []
-        )
-        # Pre-Stage-9 Campaign 3: every file shared in this room, newest first,
-        # read from the room's own record of the shares - never limited to the
-        # short history window above.
-        manager.own_skills.bind_shared_files(
-            lambda: artifact_ids_in(
-                u.text for u in conversation.utterances if u.text.startswith(SHARED_FILE_PREFIX)
-            )
-        )
+        # Phase 13: read through bind_room, so a door that keeps one room per
+        # person (the served page) rebinds the same three readings to the
+        # acting person's room; here there is one room, as there always was.
+        bind_room(manager, lambda: conversation, history_limit=_history_limit)
         # Agent-autonomous voice selection checkpoint: bound to whichever
         # real speech adapter runtime.speech actually is - never a second
         # discovery mechanism, and never assumed present. An adapter with
@@ -1993,6 +1990,7 @@ def build(settings: Settings):
     manager.specialist_capabilities = SpecialistCapabilities(
         runtime=runtime, manager=manager, channel=channel, conversation=conversation,
     )
+    manager.specialist_capabilities.bind_room(lambda: conversation)
     for agent in manager.registry.all_agents():
         if agent is not manager.own_skills:
             equip_specialist(agent, runtime=runtime, manager=manager, channel=channel)
@@ -2211,7 +2209,7 @@ def render_capabilities(centre: "ControlCenter") -> str:
     ))
     lines.append(_capability_row(
         "Memory", ready=True,
-        detail=f"backend={type(manager.memory).__name__} - genuinely persistent unless 'ephemeral' is selected",
+        detail=f"backend={manager.memory.__class__.__name__} - genuinely persistent unless 'ephemeral' is selected",
     ))
 
     lines.append("")
@@ -2346,6 +2344,38 @@ def _capability_facts(centre: "ControlCenter"):
         return facts()
     except Exception:  # noqa: BLE001 - a listing never fails because availability could not be read
         return None
+
+
+def bind_room(manager, room, *, history_limit=None) -> None:
+    """Bind the Manager's readings of "this conversation" - its recent lines
+    and the files shared in it - to ``room``, a callable returning the room the
+    current request belongs to. Read on every turn. Phase 13: the served page
+    passes the acting person's room, so one person's conversation never
+    reaches another person's turn; a terminal passes its one room."""
+    skills = getattr(manager, "own_skills", None)
+    if skills is None:
+        return
+
+    def _limit() -> int:
+        if history_limit is not None:
+            return history_limit()
+        governed = load_governed_config(DEFAULT_CONFIG_PATH)
+        return int(governed.get(CAPABILITY_GENERAL_CONVERSATION, DEFAULT_CONVERSATION_HISTORY_LIMIT))
+
+    def _history():
+        conversation = room()
+        return [f"{u.speaker}: {u.text}" for u in conversation.latest(_limit())] if len(conversation) else []
+
+    skills.bind_conversation_history(_history)
+    # Pre-Stage-9 Campaign 3: every file shared in this room, newest first,
+    # read from the room's own record of the shares - never limited to the
+    # short history window above.
+    skills.bind_shared_files(
+        lambda: artifact_ids_in(u.text for u in room().utterances if u.text.startswith(SHARED_FILE_PREFIX))
+    )
+    specialists = getattr(manager, "specialist_capabilities", None)
+    if specialists is not None and hasattr(specialists, "bind_room"):
+        specialists.bind_room(room)
 
 
 def run_capability_registry_command(centre: "ControlCenter", rest: str) -> str:
@@ -5135,7 +5165,7 @@ def _reload_session(centre: "ControlCenter", command: str, *, channel=None, conv
             " Session-scoped only, not persisted: set the matching MANAGER_* "
             "environment variable to make this the default on every future start."
         )
-    if type(manager.memory).__name__ == "EphemeralMemory":
+    if manager.memory.__class__.__name__ == "EphemeralMemory":
         message += (
             "\nNote: memory for this run is ephemeral - anything remembered "
             "since this session started was just discarded by the rebuild."

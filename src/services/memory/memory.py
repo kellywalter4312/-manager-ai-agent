@@ -112,6 +112,11 @@ class MemoryRecord:
     created_at: datetime = field(default_factory=utc_now)
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     source: str = ""
+    # Phase 13: whose this record is - the person it was written for. Empty on
+    # every record written before people were modelled, and an empty owner is
+    # the installation owner's (src/services/memory/person_scope.py). Set by the
+    # person-scoped view on remember; a caller never has to.
+    person: str = ""
 
     def __post_init__(self) -> None:
         # A memory of nothing is not a memory. Storing blanks would quietly
@@ -123,6 +128,7 @@ class MemoryRecord:
         object.__setattr__(self, "kind", " ".join(str(self.kind).split()).lower())
         object.__setattr__(self, "tags", normalise_tags(self.tags))
         object.__setattr__(self, "source", " ".join(str(self.source).split()))
+        object.__setattr__(self, "person", str(self.person or "").strip())
 
         if not str(self.id).strip():
             raise MemoryStoreError("MemoryRecord.id must not be empty")

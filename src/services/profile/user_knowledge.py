@@ -103,14 +103,31 @@ def effective_profile(
 class UserKnowledge:
     """The one view of the person, shared by every agent that is granted it."""
 
-    def __init__(self, *, base_profile: "UserProfile | None", recall: "_Recall | None") -> None:
+    def __init__(self, *, base_profile: "UserProfile | None", recall: "_Recall | None",
+                 profile_for: "Callable[[str], UserProfile | None] | None" = None) -> None:
         self._base = base_profile
         self._recall = recall
+        self._profile_for = profile_for
 
     @property
     def base_profile(self) -> "UserProfile | None":
-        """USER.md as its owner wrote it - never modified by conversation."""
-        return self._base
+        """The acting person's own profile document, as they wrote it - never
+        modified by conversation. Phase 13: USER.md is the installation
+        owner's, and only the owner's; anyone else's is their own (or none),
+        never the owner's. The taught statements in ``current`` are already
+        the acting person's own, because ``recall`` reads a person-scoped store."""
+        from src.services.people.acting import acting_person
+        from src.services.people.person import OWNER
+
+        person = acting_person()
+        if person == OWNER:
+            return self._base
+        if self._profile_for is None:
+            return None
+        try:
+            return self._profile_for(person)
+        except Exception:  # noqa: BLE001 - an unreadable profile is no profile, never someone else's
+            return None
 
     def current(self) -> "tuple[PersonalContextRecord, ...]":
         """Every topic's current statement, read from the canonical store now."""
@@ -121,7 +138,7 @@ class UserKnowledge:
     def profile(self) -> "UserProfile | None":
         """The profile every matcher should use right now: the base document
         plus everything the person has since taught."""
-        return effective_profile(self._base, self.current())
+        return effective_profile(self.base_profile, self.current())
 
     def describe(self) -> str:
         """Counts only, safe for logs - the same rule UserProfile.describe keeps."""

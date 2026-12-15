@@ -162,7 +162,7 @@ import ssl
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -173,6 +173,7 @@ from scripts.control_center import (  # noqa: E402
     ConfigurationError,
     ProviderConfigurationError,
     TimezoneError,
+    bind_room,
     build as assemble_system,
     check_configuration,
     classify_administrative_write,
@@ -188,6 +189,8 @@ from scripts.exchange import (  # noqa: E402
 )
 from src.control_center.ecosystem_commands import MECHANISM_VERBS  # noqa: E402
 from src.services.access.door import AccessStore, DoorGate, host_headers  # noqa: E402
+from src.services.people import OWNER, PeopleRegistry, acting_person  # noqa: E402
+from src.services.people.acting import enter_acting, leave_acting  # noqa: E402
 from src.services.audit.action_log import DEFAULT_ACTION_LOG_PATH, load_action_log, owner_state_writes  # noqa: E402
 from scripts.export_ui import render  # noqa: E402
 from src.config.settings import Settings  # noqa: E402
@@ -269,6 +272,26 @@ class LiveSystem:
     conversation: Any
     centre: ControlCenter
     lock: threading.Lock
+    # Phase 13: one room per person. ``conversation`` is the installation
+    # owner's - the room this page has always had; anyone else signed in gets
+    # their own, opened the first time they speak. Nothing one person says is
+    # in another person's room, so it never reaches their turn.
+    rooms: "dict[str, Any]" = field(default_factory=dict)
+    rooms_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def room(self) -> Any:
+        """The acting person's room."""
+        person = acting_person()
+        if person == OWNER:
+            return self.conversation
+        with self.rooms_lock:
+            room = self.rooms.get(person)
+            if room is None:
+                from src.composition import build_conversation
+
+                room = build_conversation(self.manager)
+                self.rooms[person] = room
+            return room
 
 
 def _governed_centre(runtime, manager) -> ControlCenter:
@@ -292,7 +315,7 @@ def build_live_system(settings: Settings) -> LiveSystem:
     could quietly drift from it.
     """
     runtime, manager, channel, conversation = assemble_system(settings)
-    return LiveSystem(
+    live = LiveSystem(
         runtime=runtime,
         manager=manager,
         channel=channel,
@@ -300,11 +323,39 @@ def build_live_system(settings: Settings) -> LiveSystem:
         centre=_governed_centre(runtime, manager),
         lock=threading.Lock(),
     )
+    # Phase 13: the Manager's and every specialist's reading of "this
+    # conversation" is the acting person's room.
+    bind_room(manager, live.room)
+    return live
 
 
 def _current_snapshot(system: LiveSystem) -> dict:
-    """The one snapshot contract, read from the one held system."""
-    return snapshot(system.centre, conversation=system.conversation, channel=system.channel)
+    """The one snapshot contract, read from the one held system - for the
+    acting person: their room, and (through the person-scoped stores) their
+    own personal context, calendar and experiences."""
+    data = snapshot(system.centre, conversation=system.room(), channel=system.channel)
+    return data if acting_person() == OWNER else _member_view(data)
+
+
+def _member_view(data: dict) -> dict:
+    """Phase 13: what a person other than the owner sees. Their own memories,
+    profile and room already are theirs; what is left out is what has no
+    person-level ownership yet - the artifacts, the Manager's activity history,
+    recordings and workspace panels - which are the owner's until they do."""
+    data = dict(data)
+    data["artifacts"] = []
+    history = data.get("history")
+    if isinstance(history, dict):
+        data["history"] = {**history, "events": [], "total_available": 0}
+    data["agents"] = [
+        {**agent, "recordings": [], "recording_session": None} if isinstance(agent, dict) else agent
+        for agent in data.get("agents", ())
+    ]
+    data["workspaces"] = [
+        {**space, "panels": []} if isinstance(space, dict) else space for space in data.get("workspaces", ())
+    ]
+    data["viewer"] = {"person": acting_person(), "scope": "member - resources without person ownership are the owner's"}
+    return data
 
 
 def route(path: str, system: LiveSystem) -> tuple[int, bytes, str]:
@@ -467,7 +518,7 @@ def route_input(payload: object, system: LiveSystem) -> tuple[int, bytes, str]:
     if outcome["says"]:
         try:
             with system.lock:
-                turn = exchange(system.channel, system.conversation, outcome["says"],
+                turn = exchange(system.channel, system.room(), outcome["says"],
                                 action_log_path=DEFAULT_ACTION_LOG_PATH, sessions=default_session_store())
         except Exception:  # noqa: BLE001 - an HTTP boundary must not crash the process
             logger.exception("input handling failed")
@@ -695,7 +746,7 @@ def route_message(
     try:
         with system.lock:
             turn = exchange(
-                system.channel, system.conversation, text.strip(),
+                system.channel, system.room(), text.strip(),
                 addressed=addressed, speak=voice_output != "device", action_log_path=DEFAULT_ACTION_LOG_PATH,
                 sessions=default_session_store(),
             )
@@ -1451,7 +1502,7 @@ def route_upload(
                 f"{len(units)} readable {units[0].locator.split(' ', 1)[0]}(s)" if units else "no readable text"
             )
             shared = record_shared_file(
-                system.conversation,
+                system.room(),
                 description=(
                     f"{SHARED_FILE_PREFIX} {artifact.latest.title} "
                     f"(artifact {artifact.artifact_id}, {kind}, {readable})"
@@ -1730,7 +1781,7 @@ def route_command(
             )
 
         result = run_command(
-            system.centre, normalised, COMMAND_COLUMNS, system.channel, system.conversation,
+            system.centre, normalised, COMMAND_COLUMNS, system.channel, system.room(),
             action_log_path=action_log_path,
         )
         # Pre-Stage-9 Campaign 4: a provider switch rebinds the held Control
@@ -1753,7 +1804,7 @@ def deliver_condition_event(system: LiveSystem, event) -> bool:
     owns how), under this server's one lock."""
     from src.manager.proactive_conditions import deliver_event
 
-    return deliver_event(system.manager, system.conversation, event,
+    return deliver_event(system.manager, system.room(), event,
                          ecosystem=getattr(system.centre.runtime, "ecosystem", None), lock=system.lock)
 
 
@@ -1782,7 +1833,7 @@ def _say_through_door(system: LiveSystem, words: str):
     ``input_door`` binding above raised NameError on the first streamed event.
     """
     with system.lock:
-        return exchange(system.channel, system.conversation, words, action_log_path=DEFAULT_ACTION_LOG_PATH,
+        return exchange(system.channel, system.room(), words, action_log_path=DEFAULT_ACTION_LOG_PATH,
                         sessions=default_session_store())
 
 
@@ -1825,6 +1876,10 @@ def route_session_state(principal) -> tuple[int, bytes, str]:
         body = {"authenticated": False}
     elif principal.kind == "owner" and principal.session is not None:
         body = {"authenticated": True, "as": "owner", "csrf": principal.session.csrf}
+    elif principal.session is not None:
+        # Phase 13: a person other than the owner, signed in with their own code.
+        body = {"authenticated": True, "as": principal.kind, "person": principal.person,
+                "role": principal.role, "csrf": principal.session.csrf}
     else:
         body = {"authenticated": True, "as": principal.kind, "name": principal.name,
                 "scopes": sorted(principal.scopes)}
@@ -1848,6 +1903,10 @@ class SnapshotHandler(BaseHTTPRequestHandler):
         verdict = gate.check(method, self.path, self.headers)
         if verdict.allowed:
             self._principal = verdict.principal
+            # Phase 13: everything this request reaches runs for its person -
+            # left again in finish(), however the request ends.
+            if self._principal is not None and getattr(self, "_acting_token", None) is None:
+                self._acting_token = enter_acting(self._principal.person)
             return True
         self.close_connection = True
         if verdict.redirect:
@@ -1856,6 +1915,13 @@ class SnapshotHandler(BaseHTTPRequestHandler):
             self._respond(*_json_error(verdict.status, verdict.reason))
         self._discard_unread_body()
         return False
+
+    def finish(self) -> None:
+        token = getattr(self, "_acting_token", None)
+        if token is not None:
+            self._acting_token = None
+            leave_acting(token)
+        super().finish()
 
     def _discard_unread_body(self) -> None:
         """Drain a refused request's body before the connection closes.
@@ -2089,7 +2155,8 @@ def build_door_gate(settings: Settings, *, host: str, port: int, https: bool = F
     # person starting the server.
     with owner_state_writes("operator"):
         code = store.issue_owner_code() if (new_code or not store.has_owner_code()) else None
-    gate = DoorGate(store=store, allowed_hosts=host_names_for(host, port, tls_hosts), secure=https)
+    gate = DoorGate(store=store, allowed_hosts=host_names_for(host, port, tls_hosts), secure=https,
+                    people=PeopleRegistry(settings.people_path, owner_profile_path=settings.profile_path))
     return gate, code
 
 

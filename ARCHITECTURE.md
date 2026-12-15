@@ -13805,3 +13805,42 @@ begins by making a person a principal carried with every turn, then
 partitions the personal stores by person - the existing installation being the
 first person, its files used in place - before roles, ownership and audit
 follow (ledger P13R, "Multi-user and identity readiness").
+
+
+---
+
+## 60. Phase 13, first milestone: the person as a principal (2026-12-15, branch `phase13-person`)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P13-M1.)*
+
+**A person is who a request runs for; an agent is who does the work.** The two
+never merge: there is one Alfred, one of each specialist, one SOUL.md and one
+IDENTITY.md per agent, whoever is speaking. What multiplies is people - each
+with their own profile (USER.md is the installation owner's; anyone else's is
+their own file of the same form), their own taught context, their own memories
+in each agent's store, their own room on the served page and their own saved
+sessions.
+
+**The acting person travels with the request.** It is established once, where
+the request enters: the served door's gate admits a request as a person (their
+own sign-in code, or a device token bound to them) and the handler acts as that
+person until it finishes. Everything the request reaches runs inside that -
+the Manager, a delegated specialist, a capability, a tool, a store - so
+"whose is this?" has one answer everywhere, read from one place
+(`src/services/people/acting.py`). With no door around a call - the terminal,
+the heartbeat, the tick - the person is the installation's owner, which is the
+single-owner installation working exactly as before.
+
+**Isolation is at the stores, not at the agents.** Every agent keeps one
+memory; each record says whose it is, and the memory factory hands every agent
+a person-scoped view of its one store. That is why delegation cannot leak: a
+specialist recalls through the same view, as the same person, and simply
+cannot see another person's records. The view is not a new memory system - it
+stores nothing and reads as its backend - and records written before people
+existed are the owner's, so nothing was migrated.
+
+**Least privilege until ownership exists.** A member talks, keeps memories and
+has a room; resources that do not yet have an owning person (artifacts,
+projects, live views, recordings, devices, credentials, administration) remain
+the owner's. Giving them owners is the next milestone, after which members
+reach their own.

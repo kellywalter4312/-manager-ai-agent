@@ -295,6 +295,9 @@ def retention_step(policy: SensitivityPolicy, memories: "Callable[[], Iterable[A
         cutoff = now - timedelta(days=days)
         removed = 0
         for memory in memories() or ():
+            # Phase 13: retention is the system's duty over everyone's records,
+            # never one person's view of them.
+            memory = memory.unscoped() if hasattr(memory, "unscoped") else memory
             try:
                 records = memory.recall(limit=100_000)
             except Exception:  # noqa: BLE001

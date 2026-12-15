@@ -89,7 +89,10 @@ class SessionStore:
         place - keeps its Session."""
         session = self._live.get(id(conversation))
         if session is None or session.conversation is not conversation:
+            from src.services.people.acting import acting_person
+
             session = Session(conversation)
+            session.person = acting_person()
             self._live[id(conversation)] = session
         return session
 
@@ -136,9 +139,16 @@ class SessionStore:
 
     def load(self, session_id: str) -> Session:
         """The saved session with this id. Raises FileNotFoundError when there
-        is none, and ValueError when the id is not one."""
+        is none - or when it is another person's (Phase 13: a session is the
+        record of one person's room, and resuming it is reading it) - and
+        ValueError when the id is not one."""
+        from src.services.people.acting import acting_person
+
         path = self.path_for(session_id)
-        return Session.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        session = Session.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        if session.person != acting_person():
+            raise FileNotFoundError(f"no saved session {session_id} of yours")
+        return session
 
     def saved(self) -> tuple[dict, ...]:
         """Every saved session, newest first, as short summaries - id, when it
@@ -147,10 +157,14 @@ class SessionStore:
         than skipped silently."""
         if not self.persist or not self.directory.exists():
             return ()
+        from src.services.people.acting import acting_person
+
         summaries = []
         for path in self.directory.glob("*.json"):
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
+                if str(data.get("person") or "owner") != acting_person():
+                    continue  # Phase 13: another person's room
                 summaries.append({
                     "id": str(data["id"]),
                     "started_at": str(data["started_at"]),

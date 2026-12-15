@@ -26,7 +26,9 @@ from src.services.observations.store import parse_duration
 MECHANISM_VERBS = ("observe", "observations", "conditions", "events", "tick", "listen", "sensitivity", "perceive",
                    "groups", "analyze", "views", "spatial", "capture", "projects", "deploy", "supervise", "anchors", "input",
                    # Audit D7: who may use the served page from a device.
-                   "access")
+                   "access",
+                   # Phase 13: who this installation serves.
+                   "people")
 
 MECHANISM_HELP = """\
 ECOSYSTEM MECHANISMS (GM campaign)
@@ -189,6 +191,14 @@ ECOSYSTEM MECHANISMS (GM campaign)
                            that device's token stops working at once
                            The owner's own access code is issued by the
                            server: python scripts/serve_ui.py --new-access-code
+  people                   who this installation serves: its owner, and the
+                           people added (never a code)
+  people add <id> <Name>   add a person (a member) and issue their sign-in
+                           code, shown once - confirmed, audited
+  people code <id>         a new sign-in code; the old one stops working
+  people revoke <id>       they can no longer sign in; their memories are kept
+                           (the owner's alone; a member may talk, and keeps
+                           their own memories, profile and room)
 """
 
 
@@ -267,6 +277,12 @@ def classify_mechanism_write(parts: "list[str]") -> "tuple[bool, str]":
             return True, f"add {' '.join(parts[3:]) or 'members'} to the group '{parts[2]}'"
         return True, (f"remove {' '.join(parts[3:])} from the group '{parts[2]}'" if len(parts) > 3
                       else f"remove the group '{parts[2]}'")
+    if verb == "people" and sub in ("add", "code", "revoke") and len(parts) >= 3:
+        if sub == "add":
+            return True, f"add '{parts[2]}' as a person this installation serves, and issue their sign-in code"
+        if sub == "code":
+            return True, f"issue '{parts[2]}' a new sign-in code (the old one stops working)"
+        return True, f"revoke '{parts[2]}' - they can no longer sign in; their memories are kept"
     if verb == "access" and sub == "device" and len(parts) >= 4 and parts[2].lower() in ("add", "revoke"):
         if parts[2].lower() == "add":
             scopes = parts[4] if len(parts) >= 5 else ""
@@ -305,6 +321,8 @@ def mechanism_write_succeeded(verb: str, text: str) -> bool:
         return text.startswith(("Binding set:", "Removed the binding"))
     if verb == "access":
         return text.startswith(("Device token issued:", "Revoked the device"))
+    if verb == "people":
+        return text.startswith(("Person added:", "Sign-in code issued:", "Revoked the person"))
     if verb == "supervise":
         return text.startswith(("Supervising:", "Task pause", "Task resume", "Task cancel", "Task recover",
                                 "Removed the task"))
@@ -373,6 +391,8 @@ def run_mechanism_command(runtime: Any, verb: str, rest: str, *, owner: str = "o
         return _run_input(runtime, rest, owner)
     if verb == "access":
         return _run_access(runtime, rest)
+    if verb == "people":
+        return _run_people(runtime, rest)
     return f"unknown ecosystem verb '{verb}'"
 
 
@@ -407,6 +427,66 @@ def _run_access(runtime: Any, rest: str) -> str:
         return (f"Revoked the device '{words[2]}' - its token no longer works." if store.revoke_device(words[2])
                 else f"no device called '{words[2]}' has a working token")
     return "use: access | access device add <name> <scope>[,<scope>] | access device revoke <name>"
+
+
+# -- Phase 13: the people this installation serves ------------------------------
+
+def _run_people(runtime: Any, rest: str) -> str:
+    """List, add, re-code and revoke people. The owner's alone: a request
+    running for anyone else is refused here as well as at the served door."""
+    from src.services.access.door import AccessStore
+    from src.services.people import OWNER, PeopleRegistry, PersonError, is_owner_acting
+
+    settings = getattr(runtime, "settings", None)
+    registry = PeopleRegistry(getattr(settings, "people_path", "data/people/people.json"),
+                              owner_profile_path=getattr(settings, "profile_path", "USER.md"))
+    store = AccessStore(getattr(settings, "access_path", "data/access/door.json"))
+    words = rest.split()
+    if words and not is_owner_acting():
+        return "only the installation's owner manages people"
+    if not words:
+        coded = store.people_with_codes()
+        lines = ["PEOPLE - who this installation serves (never a code)"]
+        for person in registry.all():
+            if person.person_id == OWNER:
+                code = "issued" if store.has_owner_code() else "not issued yet"
+                lines.append(f"  owner: the installation's owner - profile {registry.profile_path(OWNER)}, "
+                             f"sign-in code {code}")
+                continue
+            state = f"revoked {person.revoked_at[:19]}" if not person.active else (
+                "sign-in code issued" if person.person_id in coded else "no sign-in code")
+            lines.append(f"  {person.person_id}: {person.name} ({person.role}) - {state}")
+        if len(lines) == 2:
+            lines.append("  nobody else yet - add one with: people add <id> <Name>")
+        return "\n".join(lines)
+    action = words[0].lower()
+    if action == "add" and len(words) >= 2:
+        try:
+            person = registry.add(words[1], " ".join(words[2:]) or words[1])
+        except PersonError as exc:
+            return f"nobody added: {exc}"
+        code = store.issue_person_code(person.person_id)
+        return (f"Person added: {person.name} ({person.person_id}), a {person.role}.\n"
+                f"  sign-in code (shown once - they enter it on the served page): {code}\n"
+                f"  their own profile, if they write one: {registry.profile_path(person.person_id)}")
+    if action == "code" and len(words) >= 2:
+        person = registry.active(words[1])
+        if person is None or person.person_id == OWNER:
+            return (f"no active person '{words[1]}' to issue a code to"
+                    + (" - the owner's code is the served page's (serve_ui.py --new-access-code)"
+                       if words[1] == OWNER else ""))
+        code = store.issue_person_code(person.person_id)
+        return (f"Sign-in code issued: {person.person_id}'s earlier code no longer works.\n"
+                f"  sign-in code (shown once): {code}")
+    if action == "revoke" and len(words) >= 2:
+        try:
+            revoked = registry.revoke(words[1])
+        except PersonError as exc:
+            return f"nobody revoked: {exc}"
+        store.revoke_person_code(words[1])
+        return (f"Revoked the person '{words[1]}' - they can no longer sign in, and a session they have ends; "
+                "their memories are kept." if revoked else f"no active person '{words[1]}' to revoke")
+    return "use: people | people add <id> <Name> | people code <id> | people revoke <id>"
 
 
 # -- GM-06 ---------------------------------------------------------------------

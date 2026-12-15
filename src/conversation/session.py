@@ -119,6 +119,9 @@ class Session:
         self.conversation = conversation
         self._discussions: list[Discussion] = []
         self._delegations: list[DelegationRecord] = []
+        # Phase 13: whose room this is. The session store stamps it with the
+        # acting person when it opens the session; a saved one keeps its own.
+        self.person = "owner"
 
     @property
     def id(self) -> str:
@@ -216,6 +219,9 @@ class Session:
         return {
             "format": SESSION_FORMAT,
             "id": conversation.id,
+            # Phase 13: written only for someone other than the installation
+            # owner, so an owner's session file keeps exactly its old shape.
+            **({"person": self.person} if self.person != "owner" else {}),
             "started_at": conversation.started_at.isoformat(),
             "participants": [{"name": p.name, "kind": p.kind.value} for p in conversation.participants],
             "utterances": [
@@ -277,6 +283,7 @@ class Session:
             started_at=datetime.fromisoformat(data["started_at"]),
         )
         session = cls(conversation)
+        session.person = str(data.get("person") or "owner")
         for d in data.get("discussions", ()):
             c = d["collaboration"]
             collaboration = Collaboration.restore(
