@@ -2,6 +2,7 @@
 
 > **Merged into `main` on 2026-12-15** (merge commits `07216a0` and `ba6570c`). This file is
 > kept as the branch's record; `CURRENT_STATE.md` says what is true on `main`.
+> **Phase 11 was formally closed on `main` on 2026-12-15** (ledger P11Y, "Formal closure").
 
 **(As written before the merge:)** **This branch is not merged into `main`, and nothing on it is production
 verified.** `main` stays at the verified Phase 11 state (`f8892f5` + the

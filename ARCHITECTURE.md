@@ -13767,3 +13767,14 @@ retired and the Manager's record reconciled through the governed commands.
 A whole-`data/` comparison after each command showed only the ledger and the
 action log changed, the earlier history intact, and a result equal to the
 rehearsal's record for record. P11V-D6 is recorded as integration-tested only.
+
+### 58.5 Phase 11 formally closed (2026-12-15)
+
+Phase 11 is formally closed. The record of every condition and its evidence is
+ledger P11Y, "Formal closure": the closing tree `ac9d963` passed the full suite
+(9035 passed, 41 skipped, 0 failed) and the runtime checks (served page 45/45
+in Half Brain, 10/10 with the real local model), production data changed only
+by the approved ledger operations, every backup verifies, and `origin/main` is
+`ac9d963`. Runtime verification is not production verification: no Phase 11
+requirement is production verified, which is Phase 15's work. Next, in order:
+Phase 13, 14, 15, and Phase 12 last.

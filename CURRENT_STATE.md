@@ -40,11 +40,14 @@ current.
   and the Manager's outdated record reconciled through the governed commands;
   ten newly installed components were recorded with the owner's approval
   (P11Y-09, P11Y-10). Still open, outside Phase 11: funding a vendor key.
-- **Where to resume.** Formal Phase 11 closure is recorded once the final
-  tests, runtime checks and the push of `main` succeed. Then the canonical
-  order stands: Phase 13 -> 14 -> 15 -> 12, Phase 12 last. None of these has
-  started. Step 2 of "Where to resume" below (the GM sequence on the branch)
-  is done.
+- **Phase 11 is formally closed** (2026-12-15; ledger P11Y, "Formal closure").
+  The closing tree `ac9d963` passed the full suite (9035 passed, 41 skipped,
+  0 failed) and the runtime checks, and is on `origin/main`. Runtime
+  verification is not production verification: nothing in Phase 11 is
+  PRODUCTION VERIFIED; that is Phase 15's work.
+- **Where to resume.** Phase 13 (multi-user and identity infrastructure), then
+  14, 15, and 12 last. None of these has started. Step 2 of "Where to resume"
+  below (the GM sequence on the branch) is done.
 
 ## State vocabulary
 
