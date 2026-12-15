@@ -32,6 +32,11 @@ Backups: `../alfred-os-backups/20261214T201728Z_gm-mechanisms-wip_at-4f2cc51_bef
   "what can you do?"; running an artifact needs an installed browser.
 - **`data/.gitkeep`** restored to its committed empty content. The
   2026-10-29 change had no function; its cause is not provable.
+- **Owner decisions and the production ledger** (later on 2026-12-15). The
+  owner approved the P11Y dispositions. In production, the two stale records
+  were retired and the Manager's outdated record reconciled through the
+  governed commands, after a rehearsal and a backup; ten newly installed
+  components were recorded in the ledger with the owner's approval.
 - **A refusal at the served door can no longer be lost** (P11Y-08). The
   full suite on the merged `main` caught a race: a refused request's unread
   body made Windows reset the connection, sometimes before the 401/403/415

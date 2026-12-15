@@ -34,15 +34,17 @@ current.
   9/10 with the real local model; the tenth was the check's own wrong
   expectation about the first turn. The merged tree's code is identical to
   `335f48c`; only documentation differs.
-- **Owner decisions still open.** P11X-05 is resolved in full. Still open:
-  retiring the two stale records in the production ledger
-  (`ecosystem alfred retire yes`, `ecosystem connection.reservablething
-  retire yes`); funding a vendor key; and the Phase 11 dispositions listed in
-  ledger P11Y, which formal Phase 11 closure waits for.
-- **Where to resume.** After the owner approves the P11Y dispositions, the
-  canonical order stands: Phase 13 -> 14 -> 15 -> 12, Phase 12 last. None of
-  these has started. Step 2 of "Where to resume" below (the GM sequence on
-  the branch) is done.
+- **Owner decisions (2026-12-15).** P11X-05 is resolved in full. The owner
+  approved the Phase 11 dispositions (ledger P11Y, "Owner decisions"). In the
+  production ledger, `alfred` and `connection.reservablething` were retired
+  and the Manager's outdated record reconciled through the governed commands;
+  ten newly installed components were recorded with the owner's approval
+  (P11Y-09, P11Y-10). Still open, outside Phase 11: funding a vendor key.
+- **Where to resume.** Formal Phase 11 closure is recorded once the final
+  tests, runtime checks and the push of `main` succeed. Then the canonical
+  order stands: Phase 13 -> 14 -> 15 -> 12, Phase 12 last. None of these has
+  started. Step 2 of "Where to resume" below (the GM sequence on the branch)
+  is done.
 
 ## State vocabulary
 

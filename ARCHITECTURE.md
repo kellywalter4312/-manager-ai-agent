@@ -13753,3 +13753,17 @@ production ledger records, P11-G-08's "teach me" routing, the working-directory
 defaults, P11V-D6 without a door-level run, and the move of P11F-17's
 limitations and the communication backend to later phases. Nothing is
 production verified. The order stands: 11 -> 13 -> 14 -> 15 -> 12, Phase 12 last.
+
+### 58.4 Owner decisions and the production ledger (2026-12-15)
+
+The owner approved the P11Y dispositions (ledger P11Y, "Owner decisions"). Two
+facts surfaced while the production retirement was rehearsed on a full copy,
+and were reported before any production write: the first governed `ecosystem`
+command also records components installed since the ledger was last seeded
+(ten here, P11Y-09), and the Manager's record still held the fingerprint of
+`IDENTITY.md` from before its 2026-12-14 correction (P11Y-10). With the
+owner's approval of both, `alfred` and `connection.reservablething` were
+retired and the Manager's record reconciled through the governed commands.
+A whole-`data/` comparison after each command showed only the ledger and the
+action log changed, the earlier history intact, and a result equal to the
+rehearsal's record for record. P11V-D6 is recorded as integration-tested only.
