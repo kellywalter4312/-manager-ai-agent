@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.agents.tools.toolset import counting_tool_use
 from src.control_center.views import ConversationTurn, TrailStep
 from src.core.contracts import Task, TaskResult, TaskStatus
 from src.manager.capabilities import DISCUSSION_KEY, DISMISSED_KEY, HANDLED_BY_KEY, INVITED_KEY
@@ -139,11 +140,26 @@ def observe(
     # multi-step or collaboration synthesis picking a different final
     # speaker would break exactly that guarantee.
     objective_outcome = None
-    if addressed is None:
-        objective_outcome = pursue_objective(manager, task)
-        result = objective_outcome.result
-    else:
-        result = manager.handle_task(task, addressed)
+    # Audit D3: every tool this turn invokes is counted by what it declares it
+    # does (read or change), so a read-only ask is never logged as an action.
+    with counting_tool_use() as tool_use:
+        if addressed is None:
+            objective_outcome = pursue_objective(manager, task)
+            result = objective_outcome.result
+        else:
+            result = manager.handle_task(task, addressed)
+
+    # Audit D5 (2026-12-14): the brain this turn actually reasoned with. Read
+    # before the work, a model's first successful answer in a process was
+    # reported as HALF BRAIN "not yet verified usable" on the very turn that
+    # model wrote - the label contradicted the answer printed under it.
+    after_brain = assess_manager(manager)
+    if after_brain.mode is not manager_brain.mode or after_brain.reason != manager_brain.reason:
+        steps[1] = TrailStep(
+            label="Manager brain",
+            detail=f"{after_brain.mode.label} - {after_brain.reason}",
+            actor=_manager_name(manager),
+        )
 
     # Only shown when more than the ordinary one step actually ran - an
     # objective the Brain judged already answered by a single step (the
@@ -286,6 +302,7 @@ def observe(
         # Read from the payload the confirming capability already writes,
         # never inferred: a turn that only asked "(yes/no)" executed nothing.
         awaiting_confirmation=(result.payload or {}).get("awaiting") == "confirmation",
+        read_only=tool_use.read_only,
     )
 
 

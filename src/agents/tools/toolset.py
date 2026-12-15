@@ -22,12 +22,62 @@ knows how to look a tool up and call it, and nothing else about the system.
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any, Iterable, Iterator, Mapping
 
-from src.agents.tools.tool import Tool, ToolError, ToolResult, ToolSpec
+from src.agents.tools.tool import NothingFound, Tool, ToolError, ToolResult, ToolSpec
 from src.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class ToolUse:
+    """What tools one turn actually invoked, classified by each tool's own
+    ``changes_state`` - counted at the one boundary every tool call crosses.
+
+    ``read_only`` is positive evidence, never a default: True only when at
+    least one tool ran and every one of them declared that it only read. A
+    turn that invoked nothing (a refusal before any tool was reached) is not
+    read-only - it is simply unknown, and is treated as it always was."""
+
+    reads: int = 0
+    changes: int = 0
+
+    @property
+    def read_only(self) -> bool:
+        return self.reads > 0 and self.changes == 0
+
+
+_TOOL_USE: "ContextVar[ToolUse | None]" = ContextVar("tool_use", default=None)
+
+
+@contextmanager
+def counting_tool_use() -> Iterator[ToolUse]:
+    """Count every tool invocation made inside this block (this thread and
+    context only - a background tick in another thread is never mixed in)."""
+    use = ToolUse()
+    token = _TOOL_USE.set(use)
+    try:
+        yield use
+    finally:
+        _TOOL_USE.reset(token)
+
+
+def _note_use(tool: Tool, arguments: Mapping[str, Any]) -> None:
+    use = _TOOL_USE.get()
+    if use is None:
+        return
+    try:
+        changes = bool(tool.changes_state(arguments))
+    except Exception:  # noqa: BLE001 - an undecidable call is treated as consequential
+        changes = True
+    if changes:
+        use.changes += 1
+    else:
+        use.reads += 1
 
 
 class ToolSet:
@@ -125,8 +175,16 @@ class ToolSet:
         if problem is not None:
             return ToolResult.rejected(requested, problem)
 
+        # Counted as attempted before it runs: a write that fails was still a
+        # consequential attempt, exactly as the durable action log records it.
+        _note_use(tool, arguments or {})
         try:
             output = tool.run(**dict(arguments or {}))
+        except NothingFound as exc:
+            # Audit D4: "nothing matches" is the lookup working, not breaking -
+            # reported to the caller exactly as before, logged without alarm.
+            logger.info("tool '%s' found nothing: %s", requested, exc)
+            return ToolResult.failed(requested, f"{type(exc).__name__}: {exc}")
         except Exception as exc:  # noqa: BLE001 - deliberate boundary catch
             logger.exception("tool '%s' raised %s", requested, type(exc).__name__)
             return ToolResult.failed(requested, f"{type(exc).__name__}: {exc}")

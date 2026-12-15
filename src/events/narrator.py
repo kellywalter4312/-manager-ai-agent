@@ -158,6 +158,12 @@ def compose_with_brain(event: SystemEvent, brain: Any) -> str:
         # Not merely "a brain exists" - the model has to be verified usable.
         # Asking an unproven provider would either fail or stall, and the
         # deterministic wording is already correct.
+        #
+        # Deliberately FULL BRAIN only, not LOCAL MODEL (reviewed in audit D5,
+        # 2026-12-14): rewording a system event is presentation, and on this
+        # machine a small local model takes 20-170 s a call - every event would
+        # wait that long for a sentence the deterministic wording already says.
+        # Nothing a person asked for is withheld by this.
         return plain
 
     try:

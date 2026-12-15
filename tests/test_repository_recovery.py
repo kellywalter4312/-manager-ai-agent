@@ -14,6 +14,10 @@ now pin that exactly one Manager implementation exists.
 
 from __future__ import annotations
 
+import subprocess
+
+import pytest
+
 from scripts.repo_recovery import (
     ENTRY_POINTS,
     REPO_ROOT,
@@ -24,11 +28,47 @@ from scripts.repo_recovery import (
     current_git_state,
 )
 
+# Audit D8 (2026-12-14): reading this repository's state is a fact about the
+# checkout these tests run in; a copy of the tree that is not a git checkout
+# (an isolated sandbox) cannot answer it, and says so rather than failing.
+needs_checkout = pytest.mark.skipif(
+    not (REPO_ROOT / ".git").exists(), reason="this copy of the tree is not a git checkout"
+)
+
+
+def _git(root, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-c", "user.name=probe", "-c", "user.email=probe@example.invalid", "-c", "commit.gpgsign=false",
+         "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args],
+        cwd=root, capture_output=True, text=True,
+    )
+    assert done.returncode == 0, f"git {' '.join(args)} failed ({done.returncode}): {done.stderr.strip()}"
+    return done.stdout
+
+
+@pytest.fixture
+def throwaway_repo(tmp_path_factory):
+    """A real git repository of its own, with one committed file - so proving
+    that a change is *detected* never means changing the owner's working tree.
+    The earlier version of these tests edited this repository's README.md and
+    created a probe file in tests/, restoring both afterwards; a run stopped
+    half way (this machine's runs have been killed for memory before) would
+    have left the owner's tree modified (audit D8, 2026-12-14)."""
+    # A short directory of its own: a test-named tmp_path under a long base
+    # path passes Windows' 260-character limit inside .git/objects.
+    root = tmp_path_factory.mktemp("repo")
+    _git(root, "init", "-q")
+    (root / "README.md").write_text("a committed file\n", encoding="utf-8")
+    _git(root, "add", "README.md")
+    _git(root, "commit", "-q", "-m", "the first commit")
+    return root
+
 # ---------------------------------------------------------------------------
 # Requirement A - actual current repository state
 # ---------------------------------------------------------------------------
 
 
+@needs_checkout
 class TestActualCurrentRepositoryState:
     def test_reads_a_real_git_state(self):
         state = current_git_state()
@@ -37,11 +77,17 @@ class TestActualCurrentRepositoryState:
         assert len(state.commit) == 40  # a real, full git SHA
         assert state.commit_message  # HEAD actually has a message
 
-    def test_the_real_repository_is_on_main(self):
-        """A fact about *this* repository, not a synthetic one - if this
-        ever legitimately changes, the test changes with it; it must
-        never be hardcoded to pass regardless of the real branch."""
-        assert current_git_state().branch == "main"
+    def test_the_reported_branch_is_the_one_checked_out(self):
+        """A fact about *this* repository, read two independent ways.
+
+        This test used to assert the branch is ``main``. That is a fact about
+        which branch happens to be checked out, not about whether the reading
+        is right: on any other branch (``gm-mechanisms-wip`` holds the GM
+        work) it failed by construction, for every run, while the mechanism
+        was correct (audit D8, 2026-12-14). What the mechanism promises is
+        that the branch it reports is the branch git has checked out."""
+        independent = _git(REPO_ROOT, "--no-optional-locks", "symbolic-ref", "--short", "HEAD").strip()
+        assert current_git_state().branch == independent
 
     def test_running_it_twice_agrees_with_itself(self):
         """Reproducible: the same real repository state, read twice in a
@@ -51,6 +97,12 @@ class TestActualCurrentRepositoryState:
         assert first.commit == second.commit
         assert first.branch == second.branch
 
+    def test_modified_and_untracked_are_disjoint(self):
+        """A path is either an existing tracked file with local edits, or
+        a path git has never seen - never validly both at once."""
+        state = current_git_state()
+        assert set(state.modified_tracked).isdisjoint(set(state.untracked))
+
 
 # ---------------------------------------------------------------------------
 # Requirement B - committed vs uncommitted work
@@ -58,77 +110,48 @@ class TestActualCurrentRepositoryState:
 
 
 class TestCommittedVsUncommittedWork:
-    def test_a_modified_tracked_file_is_detected(self):
-        """Self-verifying, without hardcoding a moment-in-time snapshot -
-        the identical repair test_a_newly_created_file_is_detected_as_
-        untracked below already documents for the untracked half of this
-        same test's original claim ("54+ modified tracked files",
-        independently true when this test was written, and false again
-        the moment the working tree next reached a clean commit - which
-        it has, repeatedly, since). This makes its own fact: a real,
-        temporary, byte-for-byte-reverted edit to an already-tracked
-        file, so the assertion stays true regardless of how many commits
-        have landed since, exactly as the untracked version already
-        does."""
-        target = REPO_ROOT / "README.md"
-        original = target.read_bytes()
-        # Scoped to this one file rather than requiring a pristine whole
-        # repository - a real, unrelated, legitimately in-progress edit
-        # elsewhere (this very file, mid-development, included) must
-        # never make this test spuriously fail.
-        assert "README.md" not in current_git_state().modified_tracked
+    """Each test makes its own fact in its own repository - a real edit, a
+    real new file - and proves ``current_git_state`` reads it, so the
+    assertion stays true however many commits land here."""
 
-        target.write_bytes(original + b"\n")
-        try:
-            state = current_git_state()
-            assert not state.is_clean
-            assert "README.md" in state.modified_tracked
-        finally:
-            target.write_bytes(original)
-        assert "README.md" not in current_git_state().modified_tracked, (
-            "the temporary edit was not fully reverted"
-        )
+    def test_a_clean_tree_is_clean(self, throwaway_repo):
+        state = current_git_state(throwaway_repo)
+        assert state.is_clean and len(state.commit) == 40 and state.commit_message == "the first commit"
 
-    def test_modified_and_untracked_are_disjoint(self):
-        """A path is either an existing tracked file with local edits, or
-        a path git has never seen - never validly both at once."""
-        state = current_git_state()
+    def test_a_modified_tracked_file_is_detected(self, throwaway_repo):
+        (throwaway_repo / "README.md").write_text("a committed file, edited\n", encoding="utf-8")
+        state = current_git_state(throwaway_repo)
+        assert not state.is_clean
+        assert state.modified_tracked == ("README.md",)
+
+    def test_a_newly_created_file_is_detected_as_untracked(self, throwaway_repo):
+        (throwaway_repo / "probe.tmp").write_text("disposable\n", encoding="utf-8")
+        state = current_git_state(throwaway_repo)
+        assert "probe.tmp" in state.untracked
         assert set(state.modified_tracked).isdisjoint(set(state.untracked))
 
-    def test_a_newly_created_file_is_detected_as_untracked(self):
-        """Self-verifying, without hardcoding a moment-in-time snapshot:
-        the original version of this test named two specific files
-        (tests/test_repository_recovery.py, scripts/repo_recovery.py)
-        that were untracked when this test was written. Both are now
-        committed as part of checkpoint dfd3616, which made the assertion
-        stale through no fault of the mechanism it tests - a file that
-        exists in HEAD is correctly no longer untracked.
+    def test_an_untracked_file_stops_being_untracked_once_removed(self, throwaway_repo):
+        """current_git_state() reads fresh every call, so removing the probe
+        must make it vanish from the next reading rather than being cached."""
+        probe = throwaway_repo / "probe.tmp"
+        probe.write_text("disposable\n", encoding="utf-8")
+        assert "probe.tmp" in current_git_state(throwaway_repo).untracked
+        probe.unlink()
+        assert "probe.tmp" not in current_git_state(throwaway_repo).untracked
 
-        The fix creates a real, disposable untracked file inside the repo
-        itself and proves current_git_state() detects *it* - a check that
-        stays true regardless of what has since been committed, because it
-        makes its own fact rather than asserting someone else's history.
-        """
-        probe = REPO_ROOT / "tests" / "_repo_recovery_untracked_probe.tmp"
-        assert not probe.exists(), "a leftover probe from a previous run was not cleaned up"
-        probe.write_text("disposable - proves current_git_state() sees a real untracked file\n")
-        try:
-            state = current_git_state()
-            assert "tests/_repo_recovery_untracked_probe.tmp" in state.untracked
-        finally:
-            probe.unlink()
+    def test_a_staged_file_is_detected(self, throwaway_repo):
+        (throwaway_repo / "new.txt").write_text("staged\n", encoding="utf-8")
+        _git(throwaway_repo, "add", "new.txt")
+        assert "new.txt" in current_git_state(throwaway_repo).staged
 
-    def test_an_untracked_file_stops_being_untracked_once_removed(self):
-        """The other half of the same behavior: current_git_state() reads
-        fresh every call, so removing the probe must make it vanish from
-        the next reading rather than being cached from the first."""
-        probe = REPO_ROOT / "tests" / "_repo_recovery_untracked_probe.tmp"
-        probe.write_text("disposable\n")
-        try:
-            assert "tests/_repo_recovery_untracked_probe.tmp" in current_git_state().untracked
-        finally:
-            probe.unlink()
-        assert "tests/_repo_recovery_untracked_probe.tmp" not in current_git_state().untracked
+    def test_reading_the_state_never_writes_the_repository(self, throwaway_repo):
+        """``git status`` without --no-optional-locks refreshes .git/index - a
+        write into the repository being inspected."""
+        index = throwaway_repo / ".git" / "index"
+        before = (index.stat().st_mtime_ns, index.read_bytes())
+        (throwaway_repo / "README.md").write_text("edited\n", encoding="utf-8")
+        current_git_state(throwaway_repo)
+        assert (index.stat().st_mtime_ns, index.read_bytes()) == before
 
 
 # ---------------------------------------------------------------------------

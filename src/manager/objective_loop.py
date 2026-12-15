@@ -416,6 +416,9 @@ def _fallback_to_latest(task: Task, steps: list[ObjectiveStep]) -> ObjectiveOutc
     single-step request (the overwhelming majority) this reproduces
     exactly the result that step already produced, unchanged."""
     latest = steps[-1].result
+    kept = _replaced_answer_kept(task, steps, latest)
+    if kept is not None:
+        return kept
     status = ObjectiveStatus.COMPLETED if latest.succeeded else ObjectiveStatus.FAILED
     return ObjectiveOutcome(
         objective=task.description, status=status, result=latest, steps=tuple(steps)
@@ -439,11 +442,40 @@ def _grounded_in_steps(answer: str, task: Task, steps: "list[ObjectiveStep]") ->
     return bool(content & (produced - STOPWORDS))
 
 
+def _replaced_answer_kept(task: Task, steps: "list[ObjectiveStep]", chosen: TaskResult) -> "ObjectiveOutcome | None":
+    """P11W-N1 (2026-12-14): the first step's successful answer to the
+    objective itself, when a later step's result - about to be returned in its
+    place - is unrelated to the objective. None when nothing needs keeping.
+
+    "Unrelated" is generic: the later result shares no meaningful word with
+    the objective or with any earlier step's real output. A chain that builds
+    on what came before ("locate the item" -> its details, which carry the key
+    the first step returned) is related and stands; the roster report reached
+    by a composed step that had nothing to do with "why is the sky blue" is not,
+    and with the real local model it replaced the correct answer."""
+    first = steps[0].result
+    if len(steps) < 2 or chosen is first or not first.succeeded or not (first.output or "").strip():
+        return None
+    produced = set(tokenize(task.description))
+    for step in steps:
+        if step.result is chosen:
+            break
+        produced |= tokenize(step.result.output or "")
+    if (tokenize(chosen.output or chosen.error or "") - STOPWORDS) & (produced - STOPWORDS):
+        return None
+    return ObjectiveOutcome(
+        objective=task.description, status=ObjectiveStatus.COMPLETED, result=first, steps=tuple(steps)
+    )
+
+
 def _fallback_to_latest_success(task: Task, steps: "list[ObjectiveStep]") -> ObjectiveOutcome:
     """The most recent step that genuinely succeeded, unchanged - or, when
     none did, the latest step's own honest result (``_fallback_to_latest``)."""
     for step in reversed(steps):
         if step.result.succeeded:
+            kept = _replaced_answer_kept(task, steps, step.result)
+            if kept is not None:
+                return kept
             return ObjectiveOutcome(
                 objective=task.description, status=ObjectiveStatus.COMPLETED, result=step.result, steps=tuple(steps)
             )

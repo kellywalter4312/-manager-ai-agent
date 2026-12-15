@@ -199,6 +199,42 @@ def build_ecosystem_registry(settings: Settings) -> EcosystemRegistry:
         )
     )
 
+    # GM-03: structured perception - what is where in a still or a recording,
+    # followed over time - on its own axis.
+    from src.providers.perception.factory import available_perception_backends, build_perception
+
+    registry.register(
+        GenericCategoryAdapter(
+            "perception_provider",
+            list_backends=available_perception_backends,
+            active_key=lambda: settings.perception,
+            build=lambda key, credential: build_perception(replace(settings, perception=key)),
+            requires_credential=lambda key: False,
+            dependents=(
+                "the perceive_media capability (a shared still or recording)",
+                "watches that hand their frames to perception (a live camera)",
+            ),
+        )
+    )
+
+    # GM-14: speaker separation - who spoke when - on its own axis.
+    from src.providers.speakers.factory import available_speaker_separation_backends, build_speaker_separation
+
+    registry.register(
+        GenericCategoryAdapter(
+            "speaker_separation_provider",
+            list_backends=available_speaker_separation_backends,
+            active_key=lambda: settings.speaker_separation,
+            build=lambda key, credential: build_speaker_separation(replace(settings, speaker_separation=key)),
+            requires_credential=lambda key: False,
+            dependents=(
+                "transcripts and translated subtitles (who said each line)",
+                "the speaker_separation capability (how many voices, who spoke when)",
+                "the capture pipeline's transcripts",
+            ),
+        )
+    )
+
     # Pre-Stage-9 Campaign 8 (PRV-07): image generation on its own axis.
     registry.register(
         GenericCategoryAdapter(

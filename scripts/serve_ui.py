@@ -17,6 +17,18 @@ only HTTPS site is trusted on a phone that has never heard of a public CA.
 Omitting `--https` leaves this file's behaviour byte-identical to before -
 plain HTTP, `localhost`-only by default, exactly as it always was.
 
+**Access control (audit D7, 2026-12-14).** Every request passes one gate
+(`src/services/access/door.py`) before anything is read or routed: the Host
+must be one this server answers to, a body must be JSON, a write must come
+from this server's own page (Origin, plus the session's request token in a
+header) and the request must be signed in - the owner with the access code
+printed when the server starts (kept only as a salted hash under
+`Settings.access_path`), or a device with a bearer token scoped to what it
+may do (`input` = `POST /input` only). `GET /login` is the sign-in page,
+`POST /session` signs in, `GET /session` says whether this request is signed
+in, `POST /session/end` signs out. No unauthenticated client and no other
+origin can reach a write - and so none can reach the confirmation gate.
+
 **Phase 6 changes what "live" means here.** The read-only milestone before
 this one rebuilt the whole system fresh on every request - correct for
 observation, and exactly wrong for interaction: a message sent against a
@@ -174,7 +186,9 @@ from scripts.exchange import (  # noqa: E402
     record_shared_file,
     retain_for,
 )
-from src.services.audit.action_log import DEFAULT_ACTION_LOG_PATH, load_action_log  # noqa: E402
+from src.control_center.ecosystem_commands import MECHANISM_VERBS  # noqa: E402
+from src.services.access.door import AccessStore, DoorGate, host_headers  # noqa: E402
+from src.services.audit.action_log import DEFAULT_ACTION_LOG_PATH, load_action_log, owner_state_writes  # noqa: E402
 from scripts.export_ui import render  # noqa: E402
 from src.config.settings import Settings  # noqa: E402
 from src.channels.channel import speakable  # noqa: E402
@@ -337,9 +351,169 @@ def route(path: str, system: LiveSystem) -> tuple[int, bytes, str]:
         return 200, (VENDOR_DIR / filename).read_bytes(), content_type
     if path.startswith("/artifact/"):
         return _route_artifact_file(path, system)
+    if path.startswith("/project/"):
+        return route_project_file(path, system)
+    if path.split("?", 1)[0] == "/anchors.json" or path.startswith("/anchor/"):
+        return route_anchor(path, system)
     if path.startswith("/surface/"):
         return route_surface(path, system)
+    if path.split("?", 1)[0] == "/live.js":
+        return 200, LIVE_RENDERER.read_bytes(), "text/javascript; charset=utf-8"
+    if path.split("?", 1)[0] == "/live.json" or path.split("?", 1)[0] in ("/live", "/live/") or path.startswith("/live/"):
+        return route_live(path, system)
     return 404, b"not found", "text/plain; charset=utf-8"
+
+
+# GM-06: the one renderer every surface draws a live view with, and the one
+# page a view is served on - both static files in ui/, so no markup lives here.
+LIVE_RENDERER = Path(__file__).resolve().parent.parent / "ui" / "live_view.js"
+LIVE_PAGE = Path(__file__).resolve().parent.parent / "ui" / "live.html"
+
+
+def route_live(path: str, system: LiveSystem) -> tuple[int, bytes, str]:
+    """GM-06 - live data-bound views, generic over what they show:
+
+        GET /live.json                every declared view (what the index lists)
+        GET /live/                    the index page
+        GET /live/<view>.json         the view resolved now (the one JSON every surface draws)
+        GET /live/<view>              the page showing it, redrawn as the data changes
+        GET /live/look/<watch>.png    the latest picture a camera watch's perception saw
+
+    Resolving only reads - never an operation a connection says changes
+    something (``src/services/views/live_views.py``)."""
+    from urllib.parse import unquote
+
+    from src.services.views.live_views import resolve_view
+
+    def answer(status: int, data: dict) -> tuple[int, bytes, str]:
+        return status, json.dumps(data, default=str).encode("utf-8"), "application/json; charset=utf-8"
+
+    ecosystem = getattr(system.runtime, "ecosystem", None)
+    if ecosystem is None:
+        return answer(404, {"error": "this system has no ecosystem stores"})
+    if path.split("?", 1)[0] == "/live.json":
+        return answer(200, {"views": [
+            {"view_id": v.view_id, "title": v.title, "describe": v.describe()} for v in ecosystem.views.all()
+        ]})
+    rest = unquote(path.split("?", 1)[0][len("/live"):].strip("/"))
+    if not rest:
+        return 200, LIVE_PAGE.read_bytes(), "text/html; charset=utf-8"
+    if rest.startswith("look/") and rest.endswith(".png"):
+        from src.services.perception.frames import look_path
+
+        watch = ecosystem.watches.get(rest[len("look/"):-len(".png")])
+        picture = look_path(ecosystem, watch.watch_id) if watch is not None else None
+        if picture is None or not picture.is_file():
+            return 404, b"nothing seen yet", "text/plain; charset=utf-8"
+        return 200, picture.read_bytes(), "image/png"
+    wants_json = rest.endswith(".json")
+    view = ecosystem.views.get(rest[: -len(".json")] if wants_json else rest)
+    if view is None:
+        return answer(404, {"error": f"there is no live view called '{rest}'"})
+    if wants_json:
+        return answer(200, resolve_view(view, ecosystem, system.runtime.connections))
+    return 200, LIVE_PAGE.read_bytes(), "text/html; charset=utf-8"
+
+
+def route_anchor(path: str, system: LiveSystem) -> tuple[int, bytes, str]:
+    """GM-10 - surfaces anchored in physical space:
+
+        GET /anchors.json          every declared anchor (where, its reach, what it stands for, what surface)
+        GET /anchor/<name>.json    what that anchored surface shows now
+
+    A client placed in the space (glasses, a phone held up to it) reads these
+    and draws each surface where its anchor is."""
+    from urllib.parse import unquote
+
+    from src.services.interaction.spatial_input import anchor_view
+
+    def answer(status: int, data: dict) -> tuple[int, bytes, str]:
+        return status, json.dumps(data, default=str).encode("utf-8"), "application/json; charset=utf-8"
+
+    ecosystem = getattr(system.runtime, "ecosystem", None)
+    interaction = getattr(ecosystem, "interaction", None)
+    if interaction is None:
+        return answer(404, {"error": "this system has no spatial interaction"})
+    if path.split("?", 1)[0] == "/anchors.json":
+        return answer(200, {"anchors": [{**a.to_dict(), "text": a.describe()} for a in interaction.anchors.all()]})
+    name = unquote(path.split("?", 1)[0][len("/anchor/"):])
+    name = name[: -len(".json")] if name.endswith(".json") else name
+    anchor = interaction.anchor(name)
+    if anchor is None:
+        return answer(404, {"error": f"there is no anchor called '{name}'"})
+    return answer(200, anchor_view(anchor, ecosystem, system.runtime.connections))
+
+
+def route_input(payload: object, system: LiveSystem) -> tuple[int, bytes, str]:
+    """GM-10 - ``POST /input``: a gesture, gaze or pointing event from any
+    device, handled through the one door. What it was aimed at is found from
+    the declared anchors and the spatial model; when a binding says it stands
+    for words, those words are said in the room exactly as if typed - every
+    capability and confirmation gate applies."""
+    from src.services.interaction.spatial_input import InputEvent
+
+    def answer(status: int, data: dict) -> tuple[int, bytes, str]:
+        return status, json.dumps(data, default=str).encode("utf-8"), "application/json; charset=utf-8"
+
+    ecosystem = getattr(system.runtime, "ecosystem", None)
+    interaction = getattr(ecosystem, "interaction", None)
+    if interaction is None:
+        return answer(404, {"error": "this system has no spatial interaction"})
+    try:
+        event = InputEvent.from_dict(payload if isinstance(payload, dict) else {})
+    except (ValueError, TypeError, KeyError) as exc:
+        return answer(400, {"error": f"not an input event: {exc}"})
+    outcome = interaction.handle(event, ecosystem)
+    if outcome["says"]:
+        try:
+            with system.lock:
+                turn = exchange(system.channel, system.conversation, outcome["says"],
+                                action_log_path=DEFAULT_ACTION_LOG_PATH, sessions=default_session_store())
+        except Exception:  # noqa: BLE001 - an HTTP boundary must not crash the process
+            logger.exception("input handling failed")
+            return answer(500, {**outcome, "error": "the system failed to handle what that input stands for"})
+        outcome = {**outcome, "outcome": turn.outcome, "handled_by": turn.handled_by,
+                   "awaiting_confirmation": bool(getattr(turn, "awaiting_confirmation", False))}
+    return answer(200, outcome)
+
+
+def route_project_file(path: str, system: LiveSystem) -> tuple[int, bytes, str]:
+    """GM-07 - a multi-file project opened as what it is, a set of files:
+
+        GET /project/<id>/             its entry file (latest version)
+        GET /project/<id>/<path>       one of its files
+        GET /project/<id>/v<N>/<path>  a file of an exact earlier version
+
+    Relative links between the project's files resolve here exactly as on any
+    web server. A path outside the project, or one it does not hold, is an
+    honest 404."""
+    from urllib.parse import unquote
+
+    from src.services.artifacts.projects import PROJECT_TYPE, media_type_of, read_project, safe_path
+
+    rest = unquote(path.split("?", 1)[0][len("/project/"):])
+    artifact_id, _sep, inner = rest.partition("/")
+    artifact = system.runtime.artifacts.get(artifact_id)
+    if artifact is None or artifact.type != PROJECT_TYPE:
+        return 404, b"no project with that id", "text/plain; charset=utf-8"
+    version = None
+    head, _sep2, tail = inner.partition("/")
+    if head[:1] == "v" and head[1:].isdigit():
+        version, inner = int(head[1:]), tail
+    try:
+        content, root, _chosen = read_project(artifact, version)
+        wanted = safe_path(inner) if inner else content.entry
+    except Exception:  # noqa: BLE001 - an unknown version or an unsafe path is a plain 404
+        return 404, b"not in this project", "text/plain; charset=utf-8"
+    if content.file(wanted) is None:
+        return 404, b"not in this project", "text/plain; charset=utf-8"
+    file_path = root.joinpath(*wanted.split("/"))
+    if not file_path.is_file():
+        return 404, b"the file is missing on disk", "text/plain; charset=utf-8"
+    media = media_type_of(wanted)
+    if media.startswith("text/") or media in ("application/json", "image/svg+xml"):
+        media += "; charset=utf-8"
+    return 200, file_path.read_bytes(), media
 
 
 def route_surface(path: str, system: LiveSystem) -> tuple[int, bytes, str]:
@@ -1385,6 +1559,15 @@ MANAGEMENT_VERBS = frozenset(
         # Final ecosystem closure: creating specialists and granting capabilities.
         "agent", "agents",
     }
+    # Integration repair (2026-12-14): the GM mechanisms' own Control Center
+    # verbs (observe, conditions, spatial, projects, deploy, supervise,
+    # anchors, input, capture, sensitivity, groups, views, analyze, ...,
+    # access) were reachable from the terminal only - the page's console
+    # refused every one as "not a management command". Their writes are
+    # administrative writes (classify_mechanism_write), so here they still
+    # need the confirmation token like every other. "tick" stays a terminal
+    # and heartbeat verb: this server already runs the tick on its own.
+    | frozenset(verb for verb in MECHANISM_VERBS if verb != "tick")
 )
 
 # No real terminal is attached to an HTTP request, so there is no width to
@@ -1558,24 +1741,146 @@ def route_command(
     return 200, result.encode("utf-8"), "text/plain; charset=utf-8"
 
 
+def deliver_condition_event(system: LiveSystem, event) -> bool:
+    """GM-02: a condition that fired while the page is open is said into this
+    server's one room (``deliver_event`` in src/manager/proactive_conditions.py
+    owns how), under this server's one lock."""
+    from src.manager.proactive_conditions import deliver_event
+
+    return deliver_event(system.manager, system.conversation, event,
+                         ecosystem=getattr(system.centre.runtime, "ecosystem", None), lock=system.lock)
+
+
+def start_ecosystem_ticker(system: LiveSystem, *, interval: float = 15.0):
+    """GM campaign: while this server runs, the ecosystem keeps its own time -
+    due watches are sampled and every condition is checked every ``interval``
+    seconds (``src/services/automation/tick.py``), and a condition that fires
+    is delivered into the open conversation at once. Returns the ticker."""
+    from src.services.automation.tick import BackgroundTicker
+
+    ecosystem = getattr(system.centre.runtime, "ecosystem", None)
+    if ecosystem is not None:
+        ecosystem.engine.subscribe(lambda event: deliver_condition_event(system, event))
+        # GM-10: what a device that streams input events means is said
+        # through this server's one door, under its one lock.
+        ecosystem.bind_provider("input_door", lambda words, event: _say_through_door(system, words))
+    return BackgroundTicker(lambda: system.centre.runtime, interval=interval).start()
+
+
+def _say_through_door(system: LiveSystem, words: str):
+    """Words an input binding stands for, said in the room as if typed.
+
+    Defined here, before ``main``, on purpose (audit D1, 2026-12-14): it used
+    to sit below the ``if __name__ == "__main__"`` guard, so a server started
+    as ``python scripts/serve_ui.py`` never reached its definition and the
+    ``input_door`` binding above raised NameError on the first streamed event.
+    """
+    with system.lock:
+        return exchange(system.channel, system.conversation, words, action_log_path=DEFAULT_ACTION_LOG_PATH,
+                        sessions=default_session_store())
+
+
 class LiveServer(ThreadingHTTPServer):
     """A `ThreadingHTTPServer` carrying exactly one thing: the one system
     every request reads or acts on."""
 
-    def __init__(self, address: tuple[str, int], system: LiveSystem) -> None:
-        super().__init__(address, SnapshotHandler)
+    def __init__(self, address: tuple[str, int], system: LiveSystem,
+                 handler: "type[BaseHTTPRequestHandler] | None" = None) -> None:
+        super().__init__(address, handler or SnapshotHandler)
         self.system = system
+
+
+# Audit D7: the sign-in page - a static file in ui/, like every other page.
+LOGIN_PAGE = Path(__file__).resolve().parent.parent / "ui" / "login.html"
+
+# Sent with every response: never framed by another site (clickjacking a
+# "yes"), never content-sniffed, no referrer carried off this origin.
+SECURITY_HEADERS = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Content-Security-Policy", "frame-ancestors 'none'"),
+    ("Referrer-Policy", "same-origin"),
+)
+
+
+def guarded_handler(gate) -> "type[SnapshotHandler]":
+    """The handler class for a server whose every request passes ``gate``
+    (``src/services/access/door.py``, audit D7). A server built with the bare
+    ``SnapshotHandler`` has no gate, and refuses every request."""
+    return type("GuardedSnapshotHandler", (SnapshotHandler,), {"gate": gate})
+
+
+def route_session_state(principal) -> tuple[int, bytes, str]:
+    """`GET /session` - whether this request is signed in, and (for the
+    owner's own page) the request token every write must carry. Readable only
+    by this origin: no CORS header is ever sent, so another site cannot learn
+    it."""
+    if principal is None:
+        body = {"authenticated": False}
+    elif principal.kind == "owner" and principal.session is not None:
+        body = {"authenticated": True, "as": "owner", "csrf": principal.session.csrf}
+    else:
+        body = {"authenticated": True, "as": principal.kind, "name": principal.name,
+                "scopes": sorted(principal.scopes)}
+    return 200, json.dumps(body).encode("utf-8"), "application/json; charset=utf-8"
 
 
 class SnapshotHandler(BaseHTTPRequestHandler):
     server: LiveServer
+    # Audit D7: the access gate every request passes before anything is read
+    # or routed. None - a server built without one - refuses everything; an
+    # ungated door is never the default.
+    gate = None
+
+    def _admit(self, method: str) -> bool:
+        gate = type(self).gate
+        if gate is None:
+            self.close_connection = True
+            self._respond(*_json_error(503, "this server was started without its access gate"))
+            return False
+        verdict = gate.check(method, self.path, self.headers)
+        if verdict.allowed:
+            self._principal = verdict.principal
+            return True
+        self.close_connection = True
+        if verdict.redirect:
+            self._respond(verdict.status, b"", "text/plain; charset=utf-8", headers=(("Location", verdict.redirect),))
+        else:
+            self._respond(*_json_error(verdict.status, verdict.reason))
+        return False
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib's naming, not ours to change
+        if not self._admit("GET"):
+            return
+        path = self.path.split("?", 1)[0]
+        if path == "/login":
+            self._respond(200, LOGIN_PAGE.read_bytes(), "text/html; charset=utf-8")
+            return
+        if path == "/session":
+            self._respond(*route_session_state(self._principal))
+            return
         status, body, content_type = route(self.path, self.server.system)
         self._respond(status, body, content_type)
 
+    def _sign_in_or_out(self, payload: object) -> None:
+        gate = type(self).gate
+        if self.path == "/session/end":
+            gate.sign_out(self.headers)
+            self._respond(200, json.dumps({"signed_in": False}).encode("utf-8"),
+                          "application/json; charset=utf-8", headers=(("Set-Cookie", gate.clearing_cookie()),))
+            return
+        code = payload.get("code") if isinstance(payload, dict) else None
+        verdict, session = gate.sign_in(code, str(self.client_address[0]))
+        if session is None:
+            self._respond(*_json_error(verdict.status, verdict.reason))
+            return
+        self._respond(200, json.dumps({"signed_in": True, "csrf": session.csrf}).encode("utf-8"),
+                      "application/json; charset=utf-8", headers=(("Set-Cookie", gate.session_cookie(session)),))
+
     def do_POST(self) -> None:  # noqa: N802 - stdlib's naming, not ours to change
         if self.path not in (
+            "/session",
+            "/session/end",
             "/message",
             "/avatar",
             "/profile",
@@ -1593,8 +1898,12 @@ class SnapshotHandler(BaseHTTPRequestHandler):
             "/translate/text",
             "/translate/speech",
             "/speech",
+            "/input",
         ):
             self._respond(404, b"not found", "text/plain; charset=utf-8")
+            return
+        # Audit D7: decided before a byte of the body is read.
+        if not self._admit("POST"):
             return
 
         length = int(self.headers.get("Content-Length") or 0)
@@ -1613,11 +1922,16 @@ class SnapshotHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if self.path in ("/session", "/session/end"):
+            self._sign_in_or_out(payload)
+            return
         if self.path == "/message":
             text = payload.get("text") if isinstance(payload, dict) else None
             to = payload.get("to") if isinstance(payload, dict) else None
             voice_output = payload.get("voice_output") if isinstance(payload, dict) else None
             status, body, content_type = route_message(text, self.server.system, to=to, voice_output=voice_output)
+        elif self.path == "/input":
+            status, body, content_type = route_input(payload, self.server.system)
         elif self.path == "/speech":
             agent = payload.get("agent") if isinstance(payload, dict) else None
             words = payload.get("text") if isinstance(payload, dict) else None
@@ -1700,16 +2014,45 @@ class SnapshotHandler(BaseHTTPRequestHandler):
             status, body, content_type = route_profile(agent, fields, self.server.system)
         self._respond(status, body, content_type)
 
-    def _respond(self, status: int, body: bytes, content_type: str) -> None:
+    def _respond(self, status: int, body: bytes, content_type: str, headers: "tuple[tuple[str, str], ...]" = ()) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (*SECURITY_HEADERS, *headers):
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         pass  # the terminal already has enough; a hit counter is not this file's job
+
+
+def host_names_for(host: str, port: int, tls_hosts: "tuple[str, ...]" = ()) -> "frozenset[str]":
+    """Every Host header this server answers to (audit D7): loopback always,
+    the bound address, any --tls-host, and - bound to every interface - the
+    addresses this machine is reachable at on its own network. Any other name
+    (a rebound DNS name pointing a hostile page at this port) is refused."""
+    names = {"127.0.0.1", "localhost", "::1", host, *tls_hosts}
+    if host in ("0.0.0.0", "::"):
+        from scripts.dev_tls import detect_private_addresses
+
+        names |= set(detect_private_addresses())
+    return host_headers(names, port)
+
+
+def build_door_gate(settings: Settings, *, host: str, port: int, https: bool = False,
+                    tls_hosts: "tuple[str, ...]" = (), new_code: bool = False):
+    """The access gate for this server, and the owner's access code when one
+    was issued now (first start, or ``--new-access-code``) - else None. The
+    code is shown once and kept only as a salted hash."""
+    store = AccessStore(settings.access_path)
+    # P11X-05: issuing the owner's code is an owner-state write, made by the
+    # person starting the server.
+    with owner_state_writes("operator"):
+        code = store.issue_owner_code() if (new_code or not store.has_owner_code()) else None
+    gate = DoorGate(store=store, allowed_hosts=host_names_for(host, port, tls_hosts), secure=https)
+    return gate, code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1736,6 +2079,13 @@ def main(argv: list[str] | None = None) -> int:
             "May be given more than once. Only meaningful with --https."
         ),
     )
+    parser.add_argument(
+        "--new-access-code", action="store_true",
+        help=(
+            "issue a new access code (shown once) and stop the old one working. "
+            "Without it, a code is issued only the first time the server starts."
+        ),
+    )
     args = parser.parse_args(argv)
 
     settings = Settings.from_env()
@@ -1755,7 +2105,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"configuration error: {exc}")
         return 2
 
-    httpd = LiveServer((args.host, args.port), system)
+    gate, code = build_door_gate(settings, host=args.host, port=args.port, https=args.https,
+                                 tls_hosts=tuple(args.tls_host), new_code=args.new_access_code)
+    httpd = LiveServer((args.host, args.port), system, guarded_handler(gate))
+    if args.port == 0:
+        gate.allowed_hosts = host_names_for(args.host, httpd.server_address[1], tuple(args.tls_host))
     scheme = "http"
     if args.https:
         # Private device-access checkpoint (2026-09-09): a transport
@@ -1789,12 +2143,20 @@ def main(argv: list[str] | None = None) -> int:
         scheme = "https"
         print(describe_trust_steps(ca, info))
 
-    print(f"serving {scheme}://{args.host}:{args.port}/  (Ctrl+C to stop)")
+    print(f"serving {scheme}://{args.host}:{httpd.server_address[1]}/  (Ctrl+C to stop)")
+    if code:
+        print(f"access code - shown once, enter it on the page to sign in: {code}")
+    else:
+        print("sign in with your access code (a new one: --new-access-code)")
+    # GM campaign: watches, conditions and every other due step keep running
+    # while the page is served, and fired conditions reach the conversation.
+    ticker = start_ecosystem_ticker(system, interval=float(system.runtime.settings.ecosystem_tick_seconds))
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        ticker.stop()
         httpd.server_close()
     return 0
 

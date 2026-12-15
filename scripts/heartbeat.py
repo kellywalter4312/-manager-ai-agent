@@ -66,6 +66,7 @@ from scripts.control_center import (  # noqa: E402
     filtered_manager_capabilities,
 )
 from src.utils.logging import configure_logging  # noqa: E402
+from src.config.owner_state import bind_owner_state  # noqa: E402
 
 
 def build_manager_factory(
@@ -83,6 +84,8 @@ def build_manager_factory(
     top of the wake is what makes an edit take effect on the next tick rather
     than the next restart.
     """
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
     # Everything that outlives a tick, built once by the shared composition
     # root - the same one main.py uses. A provider, a router and the brains
     # hold no per-tick state, so sharing them across ticks is free.
@@ -176,6 +179,8 @@ def build_manager_factory(
 
 
 def build_runner(settings: Settings, enabled: bool, dry_run: bool) -> HeartbeatRunner:
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
     return HeartbeatRunner(
         build_manager=build_manager_factory(settings, dry_run),
         profile_loader=lambda: load_profile(settings.profile_path),
@@ -189,6 +194,27 @@ def build_runner(settings: Settings, enabled: bool, dry_run: bool) -> HeartbeatR
         fetch_limit=settings.heartbeat_limit,
         reports_dir=settings.reports_dir,
     )
+
+
+def check_ecosystem(settings: Settings, *, clock: Callable[[], datetime] = utc_now) -> str:
+    """GM campaign - one ecosystem tick on this wake: sample the watches that
+    are due, evaluate every condition (which is how silence is ever noticed),
+    and run whatever other step a mechanism registered. Beside the email cycle
+    and the proactive check, never inside them - the same "second, small,
+    additive step" reasoning ``check_proactive_events`` gives. Conditions that
+    fire here are delivered by that proactive check a moment later, through
+    the pipeline every other due thing uses."""
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
+    from scripts.control_center import governed_adapter_versions
+    from src.services.automation.tick import run_ecosystem_tick
+
+    accounts = load_credential_store(DEFAULT_ACCOUNTS_PATH)
+    runtime = build_runtime(
+        settings, accounts=accounts,
+        connection_adapter_version=governed_adapter_versions(load_governed_config(DEFAULT_CONFIG_PATH)),
+    )
+    return run_ecosystem_tick(runtime.ecosystem, runtime.connections, now=clock()).describe()
 
 
 def check_proactive_events(
@@ -246,7 +272,9 @@ def check_proactive_events(
 
     manager = build_manager_factory(settings, dry_run)(None)
     calendar_events = build_calendar_event_provider(settings)
-    due = due_proactive_events(manager, today=today, calendar_events=calendar_events, now=now)
+    import src.manager.proactive_conditions  # noqa: F401 - GM-02: fired conditions are a registered source
+
+    due = due_proactive_events(manager, today=today, calendar_events=calendar_events, now=now, settings=settings)
     if not due:
         return "proactive events: none due today"
 
@@ -374,6 +402,7 @@ def main(argv: list[str] | None = None) -> int:
             while True:
                 print(runner.tick().describe())
                 if enabled:
+                    print(check_ecosystem(settings))
                     print(check_proactive_events(settings, args.dry_run))
                 time.sleep(interval)
         except KeyboardInterrupt:
@@ -387,6 +416,7 @@ def main(argv: list[str] | None = None) -> int:
     # proactive-milestone check is exactly the kind of autonomous
     # behaviour that rule already covers.
     if enabled:
+        print(check_ecosystem(settings))
         print(check_proactive_events(settings, args.dry_run))
     return 0 if result.status is not TickStatus.FAILED else 1
 

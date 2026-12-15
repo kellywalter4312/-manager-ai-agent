@@ -52,6 +52,7 @@ from src.services.audit.action_log import (  # noqa: E402
     DEFAULT_ACTION_LOG_PATH,
     ActionLogEntry,
     load_action_log,
+    owner_state_writes,
     record_action,
     utc_now as audit_utc_now,
 )
@@ -67,6 +68,7 @@ from src.agents.tools.web_search import WebSearchTool  # noqa: E402
 from src.agents.tools.document_generation import DocumentGenerationTool  # noqa: E402
 from src.agents.tools.artifact_production import ArtifactProductionTool  # noqa: E402
 from src.agents.tools.artifact_runtime import ArtifactRuntimeTool
+from src.agents.tools.project import ProjectTool  # noqa: E402
 from src.agents.tools.code_assistant import CodeAssistantTool  # noqa: E402
 from src.agents.tools.image_intelligence import ImageIntelligenceTool  # noqa: E402
 from src.agents.tools.translation_output import TranslationOutputTool  # noqa: E402
@@ -91,6 +93,13 @@ from src.composition import (  # noqa: E402
 )
 from src.config.coherence import ConfigurationError, check_configuration  # noqa: E402
 from src.config.settings import Settings  # noqa: E402
+from src.control_center.ecosystem_commands import (  # noqa: E402
+    MECHANISM_HELP,
+    MECHANISM_VERBS,
+    classify_mechanism_write,
+    mechanism_write_succeeded,
+    run_mechanism_command,
+)
 from src.control_center.observer import ControlCenter  # noqa: E402
 from src.control_center.render import (  # noqa: E402
     render_agent,
@@ -204,6 +213,7 @@ logger = get_logger(__name__)
 from src.services.profile.profile import ProfileError  # noqa: E402
 from src.services.schedule.loader import load_schedule  # noqa: E402
 from src.utils.logging import configure_logging  # noqa: E402
+from src.config.owner_state import bind_owner_state  # noqa: E402
 
 HELP = """
   talk <what you want>     ask the Manager to do something
@@ -449,6 +459,11 @@ HELP = """
                            REALITY in the inventory) - the record only,
                            never the component; refused while a change
                            is still active on it
+  ecosystem <component> retire yes|no
+                           end the record of a component that is no
+                           longer installed (a legacy id, a fixture's
+                           residue) - its history is kept; refused for
+                           anything installed
   ecosystem history [component]
                            every governed transition on record
   ecosystem memory <agent> a real, developmental memory snapshot
@@ -467,7 +482,7 @@ HELP = """
                            pipeline (plan -> execute -> verify)
   help                     this
   quit                     leave
-""".strip("\n")
+""".strip("\n") + "\n\n" + MECHANISM_HELP.strip("\n")
 
 # Natural Conversation: how many recent turns a capability handler that
 # consults the Brain (open_conversation, knowledge_inquiry,
@@ -477,7 +492,7 @@ HELP = """
 CONVERSATION_HISTORY_LIMIT = 6
 
 
-def _connection_tools(resolver: ConnectionResolver) -> "list[ConnectionActionTool]":
+def _connection_tools(resolver: ConnectionResolver, ecosystem=None) -> "list[ConnectionActionTool]":
     """Grant a real ``ConnectionActionTool`` for every operation every
     connection ``resolver`` holds declares - the exact missing half of
     Stage 16, generalized (Phase 7 - Universal Connection Layer) from
@@ -530,6 +545,7 @@ def _connection_tools(resolver: ConnectionResolver) -> "list[ConnectionActionToo
     ``supported_operations``/``parameters_for``.
     """
     tools: "list[ConnectionActionTool]" = []
+    observe = ecosystem.reading_observer() if ecosystem is not None else None
     for name in resolver.names:
         connection = resolver.get(name)
         for operation in connection.supported_operations:
@@ -546,6 +562,7 @@ def _connection_tools(resolver: ConnectionResolver) -> "list[ConnectionActionToo
                     # has can actually reach the connection, never merely a
                     # decision about which operation to call.
                     parameters=connection.parameters_for(operation),
+                    observe=observe,
                 )
             )
     return tools
@@ -592,6 +609,12 @@ GOVERNED_BACKEND_FIELDS = {
     # artifact is examined, never the memory, conversation or identity the
     # "deployment setting" exclusion below exists to protect.
     "artifact_runtime": "artifact_runtime",
+    # GM-03: how things are found and followed in a picture or recording - an
+    # owner choice for the same reason; it changes what is seen, never who.
+    "perception_provider": "perception",
+    # GM-14: who spoke when - an owner choice; it changes what is heard as
+    # whose, never who anyone is.
+    "speaker_separation_provider": "speaker_separation",
 }
 
 
@@ -1167,6 +1190,67 @@ def bind_workspaces(runtime, manager) -> None:
     runtime.artifacts.bind_creation_context(lambda owner: workspace_artifact_metadata(owner, values()))
 
 
+def _ecosystem_tools(runtime, settings: Settings, *, owner: str) -> list:
+    """The GM campaign's tools over ``runtime.ecosystem`` - empty for a runtime
+    built by hand without one. A specialist's copy reads observations only up
+    to "personal" (GM-13); the Manager's up to "sensitive"."""
+    ecosystem = getattr(runtime, "ecosystem", None)
+    if ecosystem is None:
+        return []
+    from src.agents.tools.automation import AutomationTool
+    from src.agents.tools.observation import ObservationTool
+    from src.agents.tools.sensitivity import SensitivityTool
+
+    ceiling = "sensitive" if owner == runtime.identity.name else "personal"
+    tools = [
+        ObservationTool(ecosystem, runtime.connections, owner_agent=owner, max_sensitivity=ceiling),
+        AutomationTool(ecosystem, runtime.connections, owner_agent=owner),
+    ]
+    if getattr(runtime, "perception", None) is not None:
+        # GM-03: every agent may find, follow and count what is in a picture
+        # or recording it holds - through the owner's chosen perception axis.
+        from src.agents.tools.perception import PerceptionTool
+
+        tools.append(PerceptionTool(runtime.artifacts, runtime.perception, ecosystem, owner_agent=owner))
+    from src.agents.tools.groups import GroupTool
+    from src.agents.tools.live_view import LiveViewTool
+
+    tools.append(GroupTool(ecosystem, runtime.connections, owner_agent=owner, max_sensitivity=ceiling))
+    tools.append(LiveViewTool(ecosystem, runtime.connections, owner_agent=owner, max_sensitivity=ceiling))
+    from src.agents.tools.spatial import SpatialTool
+    from src.agents.tools.supervision import SupervisionTool
+    from src.agents.tools.spatial_interaction import SpatialInteractionTool
+
+    # GM-10: anchors in space and what gestures, looks and points stand for.
+    tools.append(SpatialInteractionTool(ecosystem, owner_agent=owner))
+
+    # GM-11: long-running device work, supervised; every step that acts waits
+    # for a yes in the confirmation gate.
+    tools.append(SupervisionTool(ecosystem, runtime.connections, owner_agent=owner))
+    from src.agents.tools.speakers import SpeakerTool
+
+    # GM-14: who spoke when in a recording the agent holds, and the names a
+    # person gives those voices - through the owner's chosen separation axis.
+    tools.append(SpeakerTool(getattr(runtime, "speaker_separation", None), runtime.artifacts, ecosystem.root,
+                             owner_agent=owner))
+
+    # GM-05: where things are in real units, zones, and measured 3D models
+    # reconstructed from captures the agent holds.
+    tools.append(SpatialTool(ecosystem, runtime.artifacts, owner_agent=owner, max_sensitivity=ceiling))
+    if owner == runtime.identity.name:
+        # GM-13: the owner's rules are managed through the orchestrator only.
+        tools.append(SensitivityTool(ecosystem, owner_agent=owner))
+        # GM-12: so is what may be captured and understood about their life.
+        from src.agents.tools.capture import CaptureTool
+
+        tools.append(CaptureTool(ecosystem, owner_agent=owner))
+        # GM-08: and what is published to the owner's destinations.
+        from src.agents.tools.deployment import DeploymentTool
+
+        tools.append(DeploymentTool(ecosystem.root, runtime.artifacts, runtime.connections, owner_agent=owner))
+    return tools
+
+
 def manager_tools(runtime, settings: Settings, config, agent_names=None, owner: "str | None" = None) -> ToolSet:
     """Everything the Manager is equipped with, built from ``runtime``'s current
     backends. One construction, used by ``build`` at start and by a live
@@ -1180,6 +1264,10 @@ def manager_tools(runtime, settings: Settings, config, agent_names=None, owner: 
     through a capability the agent is authorised for."""
     owner = owner or runtime.identity.name
     bind_image_technique_values(_governed_image_values)
+    # GM-09: series techniques read the same governed values, live.
+    from src.services.observations.techniques import bind_governed_values as bind_series_technique_values
+
+    bind_series_technique_values(_governed_image_values)
     return ToolSet([
             LiveInformationTool(runtime.live_info),
             WebSearchTool(runtime.live_info),
@@ -1198,7 +1286,7 @@ def manager_tools(runtime, settings: Settings, config, agent_names=None, owner: 
             # tool grant itself). Empty for an installation equipped
             # with only "null" (no operations at all) and unchanged for
             # every existing single-connection caller.
-            *_connection_tools(runtime.connections),
+            *_connection_tools(runtime.connections, getattr(runtime, "ecosystem", None)),
             # Stage 18: read-only access to the documents, books and notes
             # the user themselves put in runtime.knowledge's folder. It
             # sits beside live_information rather than replacing it -
@@ -1285,6 +1373,9 @@ def manager_tools(runtime, settings: Settings, config, agent_names=None, owner: 
             # (a browser today) is replaceable and no artifact kind gets a
             # runner of its own. Never modifies the artifact it runs.
             ArtifactRuntimeTool(runtime.artifacts, runtime.artifact_runtime, owner_agent=owner),
+            # GM-07: many files as one versioned artifact, run and tested
+            # through the same runtime axis.
+            ProjectTool(runtime.artifacts, runtime.artifact_runtime, owner_agent=owner),
             # Whole-ecosystem campaign: image transformation, enhancement,
             # reconstruction and comparison - an open technique registry read
             # from the governed config on every call, so a technique evolved in
@@ -1304,6 +1395,10 @@ def manager_tools(runtime, settings: Settings, config, agent_names=None, owner: 
             # Moving between the workspaces the owner created - one saved fact
             # the Control Center, the page and a restart all read.
             workspace_tool(agent_names or (lambda: (runtime.identity.name,))),
+            # GM campaign: the ecosystem's general mechanisms - observation,
+            # conditions, groups, perception, ... - one tool each over the
+            # shared runtime.ecosystem stores, granted here like every other.
+            *_ecosystem_tools(runtime, settings, owner=owner),
             # Files/Documents completion: real visual reasoning reaches
             # Alfred through the Brain's own analyze_image question
             # (bound below via ManagerSkills, exactly like converse) -
@@ -1751,13 +1846,14 @@ def build(settings: Settings):
     actually reached from the real production entry point rather than
     only from a test.
 
-    **What this does not yet do.** This makes a selection made *before*
-    this process starts take effect *at* that start - restart, not live
-    reload. Changing an account while this Control Center is already
-    running still has no effect on it; the next command still only
-    writes the file. Live, in-session activation remains a separate,
-    unimplemented gap (see the ``provider`` command's own help text).
+    This makes a selection made *before* this process starts take effect
+    *at* that start. (Corrected 2026-12-14: this docstring used to say live,
+    in-session activation was unimplemented. It has existed since Pre-Stage-9
+    Campaign 4 - ``src/composition.py``'s ``rebind_reasoning`` and
+    ``rebind_backends`` rebind a running session in place, ledger L-01.)
     """
+    # P11X-05: owner-state locations come from Settings (src/config/owner_state.py).
+    bind_owner_state(settings)
     accounts = load_credential_store(DEFAULT_ACCOUNTS_PATH)
     config = load_governed_config(DEFAULT_CONFIG_PATH)
     # Pre-Stage-9 Campaign 4: the reasoning backend the owner chose in the
@@ -1941,33 +2037,41 @@ def render_capabilities(centre: "ControlCenter") -> str:
 
     lines = ["CAPABILITIES - the real, current state, not what merely exists in code", ""]
 
+    # Audit D5 (2026-12-14): these rows need *model* reasoning, which a
+    # verified local model supplies as truly as a vendor one - slower and
+    # knowing less, and said so. They used to ask for FULL BRAIN only, so with
+    # the local model answering every one of them still read UNAVAILABLE.
+    thinks = brain.has_model_reasoning
+    if brain.is_full_brain:
+        mind = f"brain={brain.mode.label}"
+    elif brain.is_local_model:
+        mind = f"brain={brain.mode.label} - a small model on this machine, slower and less capable than a vendor model"
+    else:
+        mind = f"needs model reasoning - currently {brain.mode.label}: {brain.reason}"
+
     lines.append(_capability_row(
-        "General Knowledge", ready=brain.is_full_brain and runtime.knowledge.name != "null",
-        detail=(
-            f"knowledge source={runtime.knowledge.name}, brain={brain.mode.label}"
-            if brain.is_full_brain else
-            f"requires Full Brain (currently {brain.mode.label}: {brain.reason})"
-        ),
+        "General Knowledge", ready=thinks and runtime.knowledge.name != "null",
+        detail=f"knowledge source={runtime.knowledge.name}, {mind}",
     ))
     lines.append(_capability_row(
-        "Live Information", ready=brain.is_full_brain and permits("live_information") and runtime.live_info.name != "null",
-        detail=f"source={runtime.live_info.name}, brain={brain.mode.label}",
+        "Live Information", ready=thinks and permits("live_information") and runtime.live_info.name != "null",
+        detail=f"source={runtime.live_info.name}, {mind}",
     ))
     lines.append(_capability_row(
-        "Research", ready=brain.is_full_brain and permits("web_search") and runtime.live_info.name != "null",
+        "Research", ready=thinks and permits("web_search") and runtime.live_info.name != "null",
         detail=(
             f"web_search tool={'granted' if permits('web_search') else 'not granted'}, "
-            f"source={runtime.live_info.name}, brain={brain.mode.label}"
+            f"source={runtime.live_info.name}, {mind}"
         ),
     ))
     documents_name = runtime.knowledge.name
     lines.append(_capability_row(
         "Files: Text/PDF/Spreadsheet/Presentation",
-        ready=brain.is_full_brain and permits("knowledge_lookup") and documents_name != "null",
+        ready=thinks and permits("knowledge_lookup") and documents_name != "null",
         detail=(
             f"knowledge source={documents_name}"
             + (f" ({runtime.knowledge.directory})" if hasattr(runtime.knowledge, "directory") else "")
-            + f", brain={brain.mode.label}"
+            + f", {mind}"
         ),
     ))
     vision_capable = hasattr(runtime.provider, "analyze_image")
@@ -1997,13 +2101,13 @@ def render_capabilities(centre: "ControlCenter") -> str:
         ),
     ))
     lines.append(_capability_row(
-        "Document Generation", ready=brain.is_full_brain and permits("document_generation"),
-        detail=f"document_generation tool={'granted' if permits('document_generation') else 'not granted'}, brain={brain.mode.label}",
+        "Document Generation", ready=thinks and permits("document_generation"),
+        detail=f"document_generation tool={'granted' if permits('document_generation') else 'not granted'}, {mind}",
     ))
     # Multimodal workspace/artifact checkpoint: a real, persistent,
     # versioned artifact - genuinely READY with no Brain at all when
     # given already-structured content (Half-Brain safe), so this row's
-    # readiness reflects the tool grant alone, never brain.is_full_brain.
+    # readiness reflects the tool grant alone, never the Brain's mode.
     lines.append(_capability_row(
         "Artifact Workspace (documents, images/diagrams, audio, video)",
         ready=permits("artifact_production") or permits("media_production"),
@@ -2230,6 +2334,20 @@ def filtered_manager_capabilities(
     return {name: cap for name, cap in MANAGER_CAPABILITIES.items() if name not in disabled}
 
 
+def _capability_facts(centre: "ControlCenter"):
+    """The Manager's live capability facts, or None when this Manager cannot
+    say (one built by hand) - then the listing shows no availability at all
+    rather than a guess."""
+    own_skills = getattr(getattr(centre, "manager", None), "own_skills", None)
+    facts = getattr(own_skills, "capability_facts", None)
+    if facts is None:
+        return None
+    try:
+        return facts()
+    except Exception:  # noqa: BLE001 - a listing never fails because availability could not be read
+        return None
+
+
 def run_capability_registry_command(centre: "ControlCenter", rest: str) -> str:
     """'capabilities list' / 'capabilities enable <name>' / 'capabilities
     disable <name>' - the registry-management counterpart to the
@@ -2245,10 +2363,22 @@ def run_capability_registry_command(centre: "ControlCenter", rest: str) -> str:
 
     if args[0] == "list":
         lines = ["CAPABILITY REGISTRY (governs what select_capability() may ever reach)", ""]
+        # Phase 11 closure: whether each enabled capability can do its work
+        # here and now - the same live facts "what can you do?" answers from
+        # (src/manager/capability_needs.py), so the two never disagree.
+        facts = _capability_facts(centre)
+        if facts is not None:
+            lines[1:1] = [f"availability is read from this running system now (brain: {facts.mode})", ""]
         for name in available_capabilities():
             state = "disabled" if name in disabled else "enabled"
             locked = " (cannot be disabled - a structural fallback)" if name in _UNDISABLEABLE_CAPABILITIES else ""
-            lines.append(f"  [{state:^8}] {name}{locked}")
+            now = ""
+            if facts is not None and name not in disabled:
+                from src.manager.capability_needs import availability
+
+                status, why = availability(name, facts)
+                now = f" - {status}" + (f": {why}" if why else "")
+            lines.append(f"  [{state:^8}] {name}{locked}{now}")
         lines.append("")
         lines.append("enable/disable with: capabilities enable|disable <name>")
         return "\n".join(lines)
@@ -3082,7 +3212,7 @@ def _op_spec(op: "ServiceOperation") -> str:
     ``name:location:required|optional``, mirroring the outer shape at a
     smaller scale rather than inventing a different one.
     """
-    base = f"{op.name}:{op.method}:{op.path}:{'auth' if op.requires_auth else 'open'}"
+    base = f"{op.name}:{op.method}:{op.path}:{'auth' if op.requires_auth else 'open'}{'+stream' if op.mode == 'stream' else ''}"
     if not op.parameters:
         return base
     params = "|".join(
@@ -3132,7 +3262,7 @@ def run_services_command(centre: "ControlCenter", rest: str) -> str:
         if descriptor.description:
             lines.append(descriptor.description)
         for op in descriptor.operations:
-            auth = "auth required" if op.requires_auth else "open"
+            auth = ("auth required" if op.requires_auth else "open") + (", a stream" if op.mode == "stream" else "")
             lines.append(
                 f"  {op.name} ({op.method} {op.path}, {auth}){_format_parameters(op)}"
                 + (f" - {op.description}" if op.description else "")
@@ -3178,7 +3308,7 @@ def run_services_command(centre: "ControlCenter", rest: str) -> str:
             f"were usable" + (f" ({dropped} malformed, dropped)" if dropped else "") + ":"
         )
         for op in d.operations:
-            auth = "auth required" if op.requires_auth else "open"
+            auth = ("auth required" if op.requires_auth else "open") + (", a stream" if op.mode == "stream" else "")
             lines.append(
                 f"    {op.name} ({op.method} {op.path}, {auth}){_format_parameters(op)}"
                 + (f" - {op.description}" if op.description else "")
@@ -3233,12 +3363,17 @@ def run_services_command(centre: "ControlCenter", rest: str) -> str:
                         )
                     except ValueError as exc:
                         return f"could not declare '{name}': {exc}"
+            # GM-04: "open+stream" / "auth+stream" declares an operation the
+            # service keeps sending (events, samples, frames) - plain "open"
+            # and "auth" are exactly the one-answer operations they always were.
+            auth_parts = auth_word.strip().lower().split("+")
             try:
                 operations.append(
                     ServiceOperation(
                         name=op_name, method=method, path=path,
-                        requires_auth=(auth_word.strip().lower() == "auth"),
+                        requires_auth=(auth_parts[0] == "auth"),
                         parameters=tuple(parameters),
+                        mode="stream" if "stream" in auth_parts[1:] else "request",
                     )
                 )
             except ValueError as exc:
@@ -3522,7 +3657,9 @@ def run_ecosystem_command(centre: "ControlCenter", rest: str) -> str:
             lines.extend(f"  {item.describe()}" for item in drift)
             lines.append(
                 "  Correct a stale record with 'ecosystem <component> reconcile yes' (the record only, "
-                "never the component); a change still active on it is undone with its own rollback."
+                "never the component); a change still active on it is undone with its own rollback. "
+                "A record whose component is gone is ended with 'ecosystem <component> retire yes' "
+                "(its history is kept)."
             )
         lines.append(
             "\nUse 'ecosystem <component-id>' for detail, 'ecosystem memory <agent>' for a "
@@ -3562,6 +3699,22 @@ def run_ecosystem_command(centre: "ControlCenter", rest: str) -> str:
         return _run_system_upgrade_command(centre, args[1:])
 
     component_id, *rest_args = args
+    if rest_args and rest_args[0].lower() == "retire":
+        # Phase 11 closure (P11X-04): ending a record whose component is gone.
+        # Decided on the id as recorded - before the legacy-id mapping below,
+        # which would otherwise address the installed Manager component when
+        # the stale record is a legacy Manager id.
+        if len(rest_args) < 2:
+            return "usage: ecosystem <component> retire yes|no"
+        drift = next((d for d in ecosystem_evolution.record_drift(state, components)
+                      if d.component_id == component_id), None)
+        result = ecosystem_evolution.retire(
+            state, component_id=component_id,
+            installed=any(c.component_id == component_id for c in components),
+            superseded_by=drift.superseded_by if drift is not None else "",
+            approved=rest_args[1].lower() in ("yes", "y", "true"), ledger_path=DEFAULT_LEDGER_PATH,
+        )
+        return f"{'OK' if result.success else 'FAILED'}: {result.reason}"
     component = next((c for c in components if c.component_id == component_id), None)
     if component is None:
         from src.services.evolution.inventory import MANAGER_COMPONENT_ID, is_manager_component
@@ -3820,6 +3973,9 @@ def classify_administrative_write(command: str) -> "tuple[bool, str]":
         return False, ""
     verb = parts[0].lower()
 
+    if verb in MECHANISM_VERBS:
+        return classify_mechanism_write(parts)
+
     if verb == "capabilities" and len(parts) >= 3 and parts[1].lower() in ("enable", "disable"):
         return True, f"{parts[1].lower()} the '{parts[2]}' capability"
     if verb == "capabilities" and len(parts) >= 4 and parts[1].lower() in ("grant", "revoke"):
@@ -3933,6 +4089,13 @@ def classify_administrative_write(command: str) -> "tuple[bool, str]":
         return True, f"correct the ledger's record of '{parts[1]}' to what is actually installed"
 
     if (
+        verb == "ecosystem" and len(parts) >= 4 and parts[2].lower() == "retire"
+        and parts[3].lower() in ("yes", "y", "true")
+    ):
+        # Phase 11 closure (P11X-04): ending a record is governed the same way.
+        return True, f"retire the ledger's record of '{parts[1]}' (its history is kept)"
+
+    if (
         verb == "ecosystem" and len(parts) >= 5 and parts[1].lower() == "system"
         and parts[2].lower() == "upgrade" and parts[4].lower() in ("yes", "y", "true")
     ):
@@ -4002,6 +4165,8 @@ def _administrative_write_succeeded(verb: str, result: str) -> bool:
         return (text.startswith("Created the specialist ") or text.startswith("Removed the specialist ")) and " Saved - " in text
     if verb == "ecosystem":
         return text.startswith("OK:")
+    if verb in MECHANISM_VERBS:
+        return mechanism_write_succeeded(verb, text)
     return False
 
 
@@ -4138,9 +4303,28 @@ def run_command(
     the one real place both a terminal session and ``serve_ui.py``'s own
     ``route_command`` end up, so the identical command typed at either
     door is recorded by identical code, once. None (the default, and
-    every existing caller that does not pass this) records nothing -
-    unchanged behaviour for every caller that has not opted in.
+    every existing caller that does not pass this) records no such row.
+
+    Owner-state writes are audited whatever is passed (P11X-05, second
+    half): a write this command makes to the owner's state that its own
+    row does not record - no log was passed, a read that changed the
+    ledger's seeding, a row that says "failed" although something was
+    written - is recorded as ``owner_state.<store>`` by ``operator``, at
+    ``action_log_path`` or the location Settings names.
     """
+    with owner_state_writes("operator", action_log_path):
+        return _run_command(centre, command, columns, channel, conversation, action_log_path=action_log_path)
+
+
+def _run_command(
+    centre: ControlCenter,
+    command: str,
+    columns: int,
+    channel: Channel,
+    conversation: Conversation,
+    *,
+    action_log_path: "str | Path | None" = None,
+) -> str:
     command = command.strip()
     if not command:
         return ""
@@ -4830,6 +5014,14 @@ def run_command(
 
     if verb == "ecosystem":
         result = run_ecosystem_command(centre, rest)
+        _record_if_administrative_write(command, result, action_log_path)
+        return result
+
+    if verb in MECHANISM_VERBS:
+        # GM campaign: the ecosystem's general mechanisms - watches,
+        # conditions, groups, ... - managed through the same stores and tools
+        # conversation uses (src/control_center/ecosystem_commands.py).
+        result = run_mechanism_command(centre.runtime, verb, rest)
         _record_if_administrative_write(command, result, action_log_path)
         return result
 

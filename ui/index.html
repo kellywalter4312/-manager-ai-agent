@@ -1026,6 +1026,44 @@
   "use strict";
 
   // =====================================================================
+  // SIGNED-IN WRITES (audit D7, 2026-12-14)
+  //
+  // Every write this page makes carries the session's request token, read
+  // once from GET /session on this origin (another site cannot read it, so
+  // cannot send it). A session that has ended sends the person to the
+  // sign-in page instead of failing silently. One wrapper around fetch, so
+  // no control on this page can forget it. The static export (file://) has
+  // no server and is left exactly as it was.
+  // =====================================================================
+  if (location.protocol === "http:" || location.protocol === "https:") {
+    const nativeFetch = window.fetch.bind(window);
+    let requestToken = null;
+    const loadToken = () => nativeFetch("session", {cache: "no-store"})
+      .then(r => r.json())
+      .then(state => { requestToken = (state && state.csrf) || null; return requestToken; })
+      .catch(() => null);
+    let tokenReady = loadToken();
+    window.fetch = async (input, init) => {
+      const options = Object.assign({}, init || {});
+      const method = String(options.method || (input && input.method) || "GET").toUpperCase();
+      if (method !== "GET" && method !== "HEAD") {
+        await tokenReady;
+        const headers = new Headers(options.headers || {});
+        if (requestToken) headers.set("X-Door-CSRF", requestToken);
+        if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+        options.headers = headers;
+      }
+      const response = await nativeFetch(input, options);
+      if (response.status === 401) {
+        window.location.assign("login");
+      } else if (response.status === 403 && method !== "GET") {
+        tokenReady = loadToken();   // a token from before a restart: fetch a fresh one for the next write
+      }
+      return response;
+    };
+  }
+
+  // =====================================================================
   // ONE SOURCE OF TRUTH
   //
   // Everything rendered comes from the snapshot the Python side produced.
@@ -1523,6 +1561,7 @@
                 <option value="reject">run (reject)</option>
                 <option value="rollback">rollback (approve)</option>
                 <option value="reconcile">reconcile record (approve)</option>
+                <option value="retire">retire record of a removed component (approve)</option>
               </select>
             </div>
             <div class="mgmt-row">
@@ -2332,6 +2371,22 @@
   // Which workspace an agent is in is one saved fact (S.agents[].active_workspace):
   // chosen here, in the Control Center, or by the agent in conversation.
 
+  // The live-view renderer is loaded once, only when a live panel is shown.
+  let liveRendererLoading = null;
+  function ensureLiveRenderer(){
+    if(window.LiveViews) return Promise.resolve();
+    if(!liveRendererLoading){
+      liveRendererLoading = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "live.js";
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.appendChild(script);
+      });
+    }
+    return liveRendererLoading;
+  }
+
   // One renderer per panel kind - a new workspace type is a new combination
   // of these, never a new page.
   function workspacePanel(panel, a, board){
@@ -2346,6 +2401,17 @@
       const named = found ? found.name : owner;
       return `<div class="ws-panel ws-panel-surface" data-ws-surface="${esc(named + "/" + screen)}">
           ${LIVE ? surfaceBody(named, screen) : `<div class="ws-empty">${esc(screen)} - live only</div>`}</div>`;
+    }
+    if(kind === "live"){
+      // GM-06: a live data-bound view - drawn by the one widget renderer the
+      // server serves (live.js), from its last reading on every redraw of this
+      // page, and redrawn in place by the view's own poller as the data moves.
+      const viewId = String(arg || "");
+      if(!LIVE) return `<div class="ws-panel ws-panel-live"><div class="ws-empty">${esc(viewId)} - live only</div></div>`;
+      ensureLiveRenderer().then(() => { window.LiveViews.watch(viewId, ""); window.LiveViews.paint(viewId); });
+      const drawn = window.LiveViews ? window.LiveViews.html(window.LiveViews.cached(viewId), "")
+                                      : `<div class="ws-empty">Reading ${esc(viewId)}…</div>`;
+      return `<div class="ws-panel ws-panel-live" data-live-view="${esc(viewId)}" data-live-base="">${drawn}</div>`;
     }
     if(kind === "tasks"){
       return `<div class="ws-panel ws-panel-tasks"><div class="ws-tasks">
@@ -2652,7 +2718,14 @@
       // the frontend must show what the backend actually decided, never
       // its own guess at the identical question.
       const canDownload = Array.isArray(x.delivery) && x.delivery.includes("download");
-      if(!canDownload || !formats.length) return `<span class="chip off">${esc(label)}</span>`;
+      // A project (many files) opens as the running tree the server serves at
+      // the path the backend names - never a guess made here from the type.
+      const open = x.open_path
+        ? `<a class="chip on" href="${esc(x.open_path)}" target="_blank" rel="noopener" title="Open the project">open ${esc(x.title)}</a>`
+        : "";
+      if(!canDownload || !formats.length)
+        return open ? `<div style="display:inline-block;vertical-align:top;margin:2px 6px 2px 0">${open}<span class="chip off">${esc(label)}</span></div>`
+                    : `<span class="chip off">${esc(label)}</span>`;
       // Which rendition to link/preview when more than one exists is
       // also the backend's own real, fixed preference
       // (src/control_center/snapshot.py's own _preferred_rendition_format) -
@@ -2678,7 +2751,7 @@
       const derivedFrom = related.length
         ? `<span class="chip off" title="Derived from: ${esc(related.join(", "))}">derived from ${related.length} artifact${related.length > 1 ? "s" : ""}</span>`
         : "";
-      return `<div style="display:inline-block;vertical-align:top;margin:2px 6px 2px 0">${link}${preview}${derivedFrom}</div>`;
+      return `<div style="display:inline-block;vertical-align:top;margin:2px 6px 2px 0">${open}${link}${preview}${derivedFrom}</div>`;
     }).join("");
   }
 
@@ -5458,6 +5531,7 @@
         else if(action === "reject") command = "ecosystem " + component + " run " + args + " no";
         else if(action === "rollback") command = "ecosystem " + component + " rollback " + args + " yes";
         else if(action === "reconcile") command = "ecosystem " + component + " reconcile yes";
+        else if(action === "retire") command = "ecosystem " + component + " retire yes";
         if(command) runCommand(command);
       });
     }

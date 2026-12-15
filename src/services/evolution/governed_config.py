@@ -44,6 +44,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from src.services.audit.action_log import record_owner_state_write, unchanged_on_disk
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = Path("data") / "evolution" / "config.json"
@@ -102,12 +104,14 @@ def _unreadable_reason(path: Path) -> "tuple[dict | None, str | None]":
     return {str(k): v for k, v in values.items()}, None
 
 
-def load_governed_config(path: "Path | str" = DEFAULT_CONFIG_PATH) -> GovernedConfig:
+def load_governed_config(path: "Path | str | None" = None) -> GovernedConfig:
     """A fresh config, populated from ``path`` if it exists. A missing
     file is not an error - every real component this checkpoint governs
     this way has an honest, unconfigured default it falls back to. A file
     this code cannot read is reported (``problem``) and read as no values,
     never guessed at."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_CONFIG_PATH if path is None else path
     path = Path(path)
     if not path.exists():
         return GovernedConfig()
@@ -118,10 +122,12 @@ def load_governed_config(path: "Path | str" = DEFAULT_CONFIG_PATH) -> GovernedCo
     return GovernedConfig(values=values)
 
 
-def save_governed_config(config: GovernedConfig, path: "Path | str" = DEFAULT_CONFIG_PATH) -> None:
+def save_governed_config(config: GovernedConfig, path: "Path | str | None" = None) -> None:
     """Write the whole config to ``path`` atomically - never over a file
     this code could not read (``GovernedConfigUnreadable``), and never
     from a config that was itself read from one."""
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_CONFIG_PATH if path is None else path
     path = Path(path)
     if config.problem is not None:
         raise GovernedConfigUnreadable(config.problem)
@@ -129,8 +135,13 @@ def save_governed_config(config: GovernedConfig, path: "Path | str" = DEFAULT_CO
         _, problem = _unreadable_reason(path)
         if problem is not None:
             raise GovernedConfigUnreadable(problem)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"schema_version": SCHEMA_VERSION, "data": {"values": dict(config.values)}}
+    text = json.dumps(payload, indent=2)
+    # P11X-05: a save that changes nothing is not a write (and not audited).
+    if unchanged_on_disk(path, text):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    temporary.write_text(text, encoding="utf-8")
     os.replace(temporary, path)
+    record_owner_state_write("governed_config")

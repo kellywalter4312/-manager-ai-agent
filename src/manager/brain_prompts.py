@@ -835,23 +835,33 @@ def parse_objective(response: str, *, source: str = "") -> ObjectiveVerdict:
 
 # What each field of the schema asks for, in the schema's own words - read out
 # of the schema itself, so the two can never drift apart.
-_OBJECTIVE_SCHEMA_WORDING = tuple(
-    hint.split(", or null")[0] for hint in re.findall(r':\s*"([^"]+)"', OBJECTIVE_RESPONSE_SCHEMA)
-)
+_OBJECTIVE_SCHEMA_HINTS = tuple(re.findall(r':\s*"([^"]+)"', OBJECTIVE_RESPONSE_SCHEMA))
+_OBJECTIVE_SCHEMA_WORDING = tuple(hint.split(", or null")[0] for hint in _OBJECTIVE_SCHEMA_HINTS)
 
 
 def _echoes_the_schema(text: str) -> bool:
     """Whether a field's text is only the schema's own wording handed back.
     Phase 11 closure, with the real local model: asked what to ask the person,
     it answered "What should be attempted next?" - the next_step description -
-    and that question replaced a real answer."""
+    and that question replaced a real answer.
+
+    P11W-N1 (2026-12-14): the comparison was against the trimmed wording only,
+    so the model copying a hint *whole* - "what should be attempted next, or
+    null (only for status=continue)" - scored ~0.65 and passed as a next step;
+    the loop then ran it as a request and the roster report it reached replaced
+    the real answer. The whole hint, and any text carrying a hint's wording,
+    are echoes too."""
     from difflib import SequenceMatcher
 
     def norm(value: str) -> str:
         return " ".join(re.sub(r"[^\w\s]", " ", str(value or "").lower()).split())
 
     said = norm(text)
-    return bool(said) and any(SequenceMatcher(None, said, norm(hint)).ratio() >= 0.85 for hint in _OBJECTIVE_SCHEMA_WORDING)
+    if not said:
+        return False
+    hints = [norm(hint) for hint in (*_OBJECTIVE_SCHEMA_WORDING, *_OBJECTIVE_SCHEMA_HINTS)]
+    return any(SequenceMatcher(None, said, hint).ratio() >= 0.85 or (len(hint) >= 20 and hint in said)
+               for hint in hints)
 
 
 def parse_objective_or_unavailable(response: str, *, source: str = "") -> ObjectiveVerdict:

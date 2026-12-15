@@ -437,9 +437,20 @@ def _artifacts(store: Any) -> list[dict[str, Any]]:
             # alongside the version it describes, so an interface never
             # reads a delivery claim that has gone stale.
             "delivery": list(available_delivery_methods(artifact.latest)),
+            # Integration repair (2026-12-14): where the served page opens this
+            # artifact as what it is - a GM-07 project is a tree of files served
+            # at /project/<id>/, which the page never linked to. None for every
+            # artifact that is one file (its renditions above are the way in).
+            "open_path": _open_path(artifact),
         }
         for artifact in sorted(store.all(), key=lambda a: a.latest.created_at, reverse=True)
     ]
+
+
+def _open_path(artifact: Any) -> "str | None":
+    from src.services.artifacts.projects import PROJECT_TYPE
+
+    return f"project/{artifact.artifact_id}/" if artifact.type == PROJECT_TYPE else None
 
 
 def _personal_context(topics: Any) -> list[dict[str, Any]]:

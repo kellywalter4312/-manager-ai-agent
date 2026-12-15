@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.core.versioning import MigrationChain, MigrationUnavailable
+from src.services.audit.action_log import unchanged_on_disk
 from src.evolution import EvolutionLedger, EvolutionProposal, EvolutionStatus, RiskLevel
 
 DEFAULT_LEDGER_PATH = Path("data") / "evolution" / "state.json"
@@ -143,13 +144,15 @@ class EvolutionState:
         return tuple(entry for entry in self.history if entry.component_id == component_id)
 
 
-def load_evolution_state(path: "Path | str" = DEFAULT_LEDGER_PATH) -> EvolutionState:
+def load_evolution_state(path: "Path | str | None" = None) -> EvolutionState:
     """A fresh state, populated from ``path`` if it exists.
 
     A missing file is not an error - a brand-new installation gets an
     honestly empty ledger and history, the same rule every other
     optional persisted store in this project already follows.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_LEDGER_PATH if path is None else path
     path = Path(path)
     if not path.exists():
         return EvolutionState()
@@ -206,14 +209,15 @@ def load_evolution_state(path: "Path | str" = DEFAULT_LEDGER_PATH) -> EvolutionS
     return EvolutionState(ledger=ledger, proposals=proposals, history=history)
 
 
-def save_evolution_state(state: EvolutionState, path: "Path | str" = DEFAULT_LEDGER_PATH) -> None:
+def save_evolution_state(state: EvolutionState, path: "Path | str | None" = None) -> None:
     """Write the whole state to ``path`` - overwriting whatever was
     there, the same "read fresh, write whole" simplicity every other
     persisted store in this project already uses; a partial write can
     never leave the file half-updated and half-stale.
     """
+    # P11X-05: read when called, so a location bound from Settings is the one used.
+    path = DEFAULT_LEDGER_PATH if path is None else path
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -226,8 +230,16 @@ def save_evolution_state(state: EvolutionState, path: "Path | str" = DEFAULT_LED
             "history": [entry.to_dict() for entry in state.history],
         },
     }
+    text = json.dumps(payload, indent=2)
+    # A save that changes nothing - every read of the inventory saves its
+    # component seeding - is not written. (This ledger is not in the action
+    # log's owner-state audit, P11X-05: every governed transition is already
+    # recorded here, in its own history, by the code that makes it.)
+    if unchanged_on_disk(path, text):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
     # Atomic: a temporary file, then os.replace - so a failure part-way
     # through leaves the previous complete ledger, never half of a new one.
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    temporary.write_text(text, encoding="utf-8")
     os.replace(temporary, path)

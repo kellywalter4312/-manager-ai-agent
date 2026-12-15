@@ -95,7 +95,7 @@ from src.services.artifacts.ingestion import SUPPLIED_FILE_TYPE
 from src.manager.memory_policy import MemoryCategory
 from src.manager.recognition import Recognition
 from src.agents.tools.connection import tool_name_for
-from src.agents.tools.media_production import find_media_path, find_video_path, parse_clip_specs
+from src.agents.tools.media_production import clip_ranges, find_media_path, find_video_path
 from src.providers.celebration import CelebrationReaction
 from src.providers.connection import Connection
 from src.providers.connection_resolver import ConnectionResolver
@@ -484,6 +484,9 @@ class CapabilityRequest:
     # and route, raising LookupError with a person-facing reason. Deterministic,
     # so Half Brain translates as well as Full Brain. None when no engine is on.
     translate: "Any | None" = None
+    # P11W-N2: what the live system has, for an honest "what can you do?" -
+    # ``capability_facts() -> src.manager.capability_needs.SystemFacts``.
+    capability_facts: "Callable[[], Any] | None" = None
 
     @property
     def knows_the_user(self) -> bool:
@@ -636,6 +639,16 @@ class ManagerCapability:
     # any agent's name is consulted anywhere.
     self_contained: bool = False
     self_contained_reason: str = ""
+    # GM campaign: this capability takes a *connection itself* as the object
+    # of a request - watching it, grouping it, supervising work on it - rather
+    # than performing one of its operations. A request that names an equipped
+    # connection used to go to connected_action unconditionally, so "keep an
+    # eye on <connection> every 5 minutes" performed an operation instead of
+    # declaring a watch. With this declared, such a capability's own claim is
+    # asked first; every other connection-naming request still reaches
+    # connected_action exactly as before. A property the capability states
+    # about itself - ManagerSkills names no capability.
+    operates_on_connections: bool = False
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -683,6 +696,16 @@ class ManagerCapability:
 # ---------------------------------------------------------------------------
 # The built-in handler: what the Manager has always done
 # ---------------------------------------------------------------------------
+
+
+def _direct_recall(request: "CapabilityRequest", *args: Any, **kwargs: Any):
+    """GM-13: the person asking about, correcting or forgetting their own
+    memory reaches every sensitivity level - the one read that may go past the
+    gate every indirect use of memory recalls through."""
+    recall = request.recall
+    if getattr(recall, "gated", False):
+        kwargs.setdefault("max_sensitivity", "restricted")
+    return recall(*args, **kwargs)
 
 
 def report_roster(request: CapabilityRequest) -> TaskResult:
@@ -736,6 +759,18 @@ def report_roster(request: CapabilityRequest) -> TaskResult:
         # rather than the system's to print.
         "scheduled": request.schedule.describe(),
     }
+    # P11W-N2 (2026-12-14): what Alfred can actually do - every registered
+    # capability by whether it works now, the condition it is missing and who
+    # may hold it - straight after who he is, so a reader sees it first. The
+    # identity's routing vocabulary ("handles directly") and the roster follow,
+    # unchanged.
+    if request.capability_facts is not None:
+        from src.manager.capability_needs import describe_what_i_can_do
+
+        facts = request.capability_facts()
+        lines[1:1] = [*describe_what_i_can_do(MANAGER_CAPABILITIES, facts), ""]
+        payload["capabilities"] = {"registered": len(MANAGER_CAPABILITIES), "enabled": len(facts.enabled),
+                                   "brain": facts.mode}
     return TaskResult.success(
         request.task, request.own_name, "\n".join(lines), payload=payload
     )
@@ -1419,8 +1454,16 @@ def asks_who_you_are(task: Task, participants: Sequence[str] = ()) -> bool:
     on your team?") is the roster's to answer - it reports both - rather
     than an introduction that silently drops its second half (Phase 11
     closure sweep).
+
+    "What are you monitoring?" is not about who the agent is either: it asks
+    what is being watched, which the watches and conditions answer
+    (P11W-N4, 2026-12-14).
     """
-    return identity_question(task.description) and not roster_intent(task)
+    if not identity_question(task.description) or roster_intent(task):
+        return False
+    from src.manager.ecosystem_capabilities import _monitoring_ask
+
+    return not _monitoring_ask(task.description)
 
 
 SELF_DESCRIPTION = ManagerCapability(
@@ -1716,7 +1759,9 @@ def _write_code(request: CapabilityRequest, capability: GeneralCapability) -> Ta
             tuple(_recent_conversation_notes(request)),
         )
         if decision.is_decided and decision.reason.strip():
-            written, brain = decision.reason, decision.source
+            # The code exactly as written: ``reason`` is one normalised line,
+            # which flattened every newline and indent of real code.
+            written, brain = (decision.text or decision.reason), decision.source
     if written is None and request.assist is not None:
         text = request.assist.write_code(asked, language=language)
         if text:
@@ -1882,6 +1927,13 @@ def general_assistance_intent(task: Task, participants: Sequence[str] = ()) -> b
     if not _GENERAL_ACTION_PATTERN.match(working):
         return False
     if media_production_intent(task, participants):
+        return False
+    # GM-07: "build a multi-file project ..." asks for many files kept as one
+    # versioned artifact, run and tested - project_artifact's own shape,
+    # whose name sorts later. One fenced snippet stays coding work here.
+    from src.manager.ecosystem_capabilities import project_artifact_intent
+
+    if project_artifact_intent(task, participants):
         return False
     # Phase 3 fix, the identical reasoning as the media_production
     # deferral above, found live: "find the section about X in this
@@ -2261,6 +2313,13 @@ def _forget_subject(text: str) -> str:
 
 
 def forget_intent(task: Task, participants: Sequence[str] = ()) -> bool:
+    # GM campaign: "remove the loading bay zone", "delete the cold room group"
+    # name something the owner declared in the ecosystem, never a memory -
+    # the capability that owns that declaration answers it.
+    from src.manager.ecosystem_capabilities import declared_object_request
+
+    if declared_object_request(task, participants):
+        return False
     return _marker_present(task.description, FORGET_MARKERS) or bool(_forget_subject(task.description))
 
 
@@ -2335,7 +2394,7 @@ def forget_this(request: CapabilityRequest) -> TaskResult:
     # caller decides what to ask about). Phase 11 closure: the raw topic
     # matched any record sharing "the", and every match is forgotten.
     query = distinctive_terms(topic)
-    matches = request.recall(query, limit=5) if query else ()
+    matches = _direct_recall(request, query, limit=5) if query else ()
     if not matches:
         return TaskResult.success(
             request.task, request.own_name,
@@ -2416,7 +2475,7 @@ def recall_memory(request: CapabilityRequest) -> TaskResult:
     # Phase 11 closure: the raw topic matched any record sharing "the" - "what
     # do you remember about the boiler?" answered with a note about a kiln.
     query = distinctive_terms(topic)
-    records = request.recall(query, limit=5) if query else ()
+    records = _direct_recall(request, query, limit=5) if query else ()
     if not records:
         return TaskResult.success(
             request.task, request.own_name,
@@ -3023,7 +3082,7 @@ def correct_memory(request: CapabilityRequest) -> TaskResult:
         # the match is replaced - "update what you remembered about the boiler"
         # deleted a note about a kiln shelf.
         query = distinctive_terms(topic)
-        matches = request.recall(query, kind=MemoryCategory.USER_CONTEXT.value, limit=1) if query else ()
+        matches = _direct_recall(request, query, kind=MemoryCategory.USER_CONTEXT.value, limit=1) if query else ()
         if not matches:
             return TaskResult.success(
                 request.task, request.own_name,
@@ -3060,7 +3119,7 @@ def correct_memory(request: CapabilityRequest) -> TaskResult:
                 request, existing, taught, reply="Got it - I've corrected that.",
                 payload={"handled_by": "correct_memory", "action": "corrected", "topic": existing.topic},
             )
-        target = request.recall(kind=MemoryCategory.USER_CONTEXT.value, limit=1)
+        target = _direct_recall(request, kind=MemoryCategory.USER_CONTEXT.value, limit=1)
         new_record = MemoryRecord(
             content=replacement, kind=MemoryCategory.USER_CONTEXT.value,
             context={"source": "conversation", "corrects": target[0].id if target else None},
@@ -3686,6 +3745,10 @@ def _asks_what_can_be_seen_in_a_moving_medium(text: str) -> bool:
 
 
 def image_analysis_intent(task: Task, participants: Sequence[str] = ()) -> bool:
+    # GM-03: "tell me how many ... are in this video" asks to find and count,
+    # not to describe - perceive_media's own shape, whose name sorts later.
+    if perceive_media_intent(task, participants):
+        return False
     if _marker_present(task.description, IMAGE_ANALYSIS_MARKERS):
         return True
     # Phase 11 closure (this pass): the same ask about a moving medium, in
@@ -4015,6 +4078,151 @@ IMAGE_ANALYSIS = ManagerCapability(
 )
 
 
+# ---------------------------------------------------------------------------
+# GM-03: structured perception of a shared still or recording - how many,
+# where each went, when each arrived, stopped or left. A different question
+# from image_analysis's "what can be seen in this": that one describes, this
+# one finds, follows and counts, through the perception provider axis
+# (``runtime.perception``), in Half Brain as in Full Brain.
+#
+# Recognised by the shape of a structured ask (count / how many / track /
+# follow / where did ... go / which way / when did ... stop|arrive|leave /
+# detect / what moved) about a named visual medium (the shared noun table
+# above, a recording, a media path or an artifact id) - never by a subject.
+# "How many cows", "how many aircraft", "how many parcels" are one ask.
+# ---------------------------------------------------------------------------
+
+_PERCEPTION_ASK = re.compile(
+    r"\bhow\s+many\b|\bcount(?:s|ing)?\b|\bnumber\s+of\b|\b(?:track|follow)(?:s|ing|ed)?\b(?!\s+up)|"
+    r"\bwhere\s+did\b|\bwhich\s+(?:way|direction)\b|\bdetect(?:s|ing)?\b|\bwhat\s+moved\b|"
+    r"\bmoving\s+(?:things|objects|shapes|regions)\b|"
+    r"\bwhen\s+did\b.*\b(?:stop|arriv|leav|left|enter|exit|came|come|appear|disappear|mov|park|start)",
+    re.IGNORECASE,
+)
+# Questions about the medium itself, or about its words, not what is in it.
+_NOT_A_PERCEPTION_ASK = re.compile(
+    r"\bhow\s+many\s+(?:seconds|minutes|hours|frames|words|times|pages|lines|bytes|megabytes|mb)\b|"
+    r"\b(?:say|says|said|mention|mentions|mentioned|word|words|speak|speaks|spoke|language|languages)\b|"
+    r"\bcount\s+(?:me|us|him|her|them)\s+(?:in|out)\b|\bcount\s+on\b|"
+    r"\bfollow(?:ing)?\s+(?:\w+\s+)?(?:instructions|steps|advice|recipe|guide|directions|tutorial|rules|link|along)\b",
+    re.IGNORECASE,
+)
+# The medium is what the ask is *in* - "how many ... in this video", "look at
+# the footage and count ..." - never merely mentioned beside an unrelated
+# question ("I watched the video, how many episodes are left?"), and never a
+# video call or chat.
+_PERCEIVABLE_MEDIUM = re.compile(
+    r"\b(?:in|on|from|through|across|during|within|of|at)\s+(?:this|that|the|my|these|those)\s+"
+    r"(?:[\w'-]+\s+){0,3}?(?:"
+    + "|".join(_VISUAL_NOUNS + ("recording",))
+    + r")s?\b(?!\s+(?:call|calls|chat|conference|meeting|game|link|channel))",
+    re.IGNORECASE,
+)
+_MEDIA_FILE = re.compile(r"\S+\.(?:png|jpe?g|gif|webp|bmp|mp4|webm|mov|mkv|avi)\b", re.IGNORECASE)
+
+
+def perceive_media_intent(task: Task, participants: Sequence[str] = ()) -> bool:
+    text = str(task.description or "")
+    if not _PERCEPTION_ASK.search(text) or _NOT_A_PERCEPTION_ASK.search(text):
+        return False
+    # GM-14: "how many people are speaking in this recording" counts voices,
+    # not things in view - speaker_separation's own shape.
+    from src.manager.ecosystem_capabilities import speaker_separation_intent
+
+    if speaker_separation_intent(task, participants):
+        return False
+    if _IMAGE_CREATION_VERB.search(text):
+        return False
+    return bool(_PERCEIVABLE_MEDIUM.search(text) or _MEDIA_FILE.search(text) or ARTIFACT_ID_PATTERN.search(text))
+
+
+PERCEPTION_TOOL = "perception"
+_ASKED_KIND = re.compile(
+    r"\bhow\s+many\s+((?:[a-z][\w'-]*\s+){0,2}?[a-z][\w'-]*?)\s+(?:are|were|is|was|do|did|can|came|went|moved|landed|"
+    r"passed|entered|left|arrived|there|in|on|at|appear|show)\b|"
+    r"\b(?:count|track|follow|detect)\s+(?:the|all|every|each)?\s*((?:[a-z][\w'-]*\s+){0,2}?[a-z][\w'-]*?)\s+(?:in|on|at|from|through)\b",
+    re.IGNORECASE,
+)
+_GENERIC_KINDS = {"thing", "things", "object", "objects", "moving things", "moving objects", "of them", "them", "it"}
+
+
+def _asked_kind(text: str) -> str:
+    match = _ASKED_KIND.search(text)
+    kind = next((g for g in (match.groups() if match else ()) if g), "")
+    kind = " ".join(kind.split()).lower()
+    return "" if kind in _GENERIC_KINDS else kind
+
+
+def perceive_media(request: CapabilityRequest) -> TaskResult:
+    """Find, follow and count what is in the medium the request points at,
+    through the governed perception tool; say plainly what the backend could
+    not tell (what the things are, when it only finds where)."""
+    text = request.task.description
+    content: dict = {"about": _asked_kind(text)}
+    from src.manager.knowledge import artifact_ids_in, resolve_shared_media_all
+
+    # "This picture" is the person's picture, never the view of it this
+    # capability saved a moment ago - unless that view is named by its id.
+    named_ids = set(artifact_ids_in([text]))
+    described = next((
+        found for found in resolve_shared_media_all(
+            text, tools=request.tools, history=request.history, shared_files=request.shared_files,
+            kinds=("image", "video"), limit=6,
+        )
+        if found.get("technique") != "perception" or found.get("artifact_id") in named_ids
+    ), None)
+    if described is not None:
+        content["artifact_id"] = described.get("artifact_id", "")
+    else:
+        named = _MEDIA_FILE.search(text)
+        if named is None:
+            return TaskResult.failure(
+                request.task, request.own_name,
+                "Which picture or recording? Share it in this conversation (or name it with 'artifact <id>') "
+                "and I'll find, follow and count what is in it.",
+            )
+        content["path"] = named.group(0).strip("'\".,;")
+    if not request.tools.permits(PERCEPTION_TOOL):
+        return TaskResult.failure(request.task, request.own_name,
+                                  "Perception is not installed for me right now, so I can't look for what is in it.")
+    outcome = request.tools.invoke(PERCEPTION_TOOL, {"operation": "analyze", "content": json.dumps(content)})
+    if not outcome.ok:
+        return TaskResult.failure(request.task, request.own_name, f"I couldn't look at it: {outcome.error}")
+    result = json.loads(outcome.output)
+    report = result["report"]
+    lines = [result["text"]]
+    if result.get("picture_artifact_id"):
+        lines.append(f"A picture of what I followed is saved as artifact {result['picture_artifact_id']}.")
+    if result.get("observations_recorded"):
+        lines.append(f"What was seen is kept as {result['observations_recorded']} observation(s) of "
+                     f"'{report['source']}', so you can ask about it or set a condition on it.")
+    return TaskResult.success(
+        request.task, request.own_name, "\n".join(lines),
+        payload={
+            "handled_by": "perceive_media", "backend": report["backend"], "distinct": report["distinct"],
+            "peak_in_view": report["peak_in_view"], "labelled": report["labelled"],
+            "picture_artifact_id": result.get("picture_artifact_id", ""),
+            "source_artifact_id": result.get("source_artifact_id", ""), "events": report["events"],
+            "asked_about": content["about"],
+        },
+    )
+
+
+PERCEIVE_MEDIA = ManagerCapability(
+    name="perceive_media",
+    capabilities=frozenset({"perception", "tracking", "counting"}),
+    handle=perceive_media,
+    description=(
+        "Finds, follows and counts what is in a shared picture or recording - how many, where each went, "
+        "when each arrived, stopped or left - through the perception provider axis (GM-03). Says plainly "
+        "what its backend cannot tell; never names a thing it did not name."
+    ),
+    claims=perceive_media_intent,
+    scoreable=False,
+    completes_request=True,
+)
+
+
 GENERATE_DOCUMENT = ManagerCapability(
     name="generate_document",
     capabilities=frozenset({"report", "document"}),
@@ -4221,6 +4429,16 @@ _HANDOUT_NOUNS = ("handout",)
 
 
 def create_artifact_intent(task: Task, participants: Sequence[str] = ()) -> bool:
+    # GM-06: "make me a dashboard of <things that are observed>" is a live
+    # view bound to data - live_view's own shape - never a static document.
+    from src.manager.ecosystem_capabilities import live_view_intent, project_artifact_intent
+
+    if live_view_intent(task, participants):
+        return False
+    # GM-07: many files made into one project is project_artifact's own shape
+    # - never a single document holding them.
+    if project_artifact_intent(task, participants):
+        return False
     if _marker_present(task.description, _HANDOUT_MARKERS) or document_conversion_intent(task.description):
         return True
     if _reordered_subject(task.description, nouns=_HANDOUT_NOUNS) is not None:
@@ -5798,6 +6016,14 @@ _CLIP_VIDEO_VERB_NOUN_PATTERN = re.compile(
 )
 
 
+def _clock(seconds: float) -> str:
+    """``seconds`` as a person reads a timecode: 0:09, 1:20, 1:02:10."""
+    whole = int(round(seconds))
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
 def clip_video_intent(task: Task, participants: Sequence[str] = ()) -> bool:
     """Whether this request's own shape is an ask to cut real clips from
     an existing video - an anchored clip-verb phrase together with real
@@ -5820,7 +6046,7 @@ def clip_video_intent(task: Task, participants: Sequence[str] = ()) -> bool:
         return False
     if find_video_path(text) is not None:
         return True
-    return bool(parse_clip_specs(_without_non_time_ranges(text)))
+    return bool(clip_ranges(_without_non_time_ranges(text)))
 
 
 # A sentence that asks: an imperative opening (after an optional "please" or
@@ -5908,7 +6134,19 @@ def clip_video(request: CapabilityRequest) -> TaskResult:
         )
 
     content = text
-    if not parse_clip_specs(text):
+    # Audit D2 (2026-12-14): boundaries are read from the request with the
+    # video's own path taken out, and a range that ends before it starts is
+    # answered as what it is - never a ClippingError surfacing as the reply.
+    named = clip_ranges(text.replace(video_path, " ") if video_path in text else text)
+    impossible = [(start, end) for start, end in named if end <= start]
+    if impossible:
+        start, end = impossible[0]
+        return TaskResult.failure(
+            request.task, request.own_name,
+            f"A clip has to end after it starts, and {_clock(start)}-{_clock(end)} doesn't - "
+            "which range did you mean?",
+        )
+    if not named:
         # No explicit timestamps - this is an ask to find moments, never
         # to cut a named range. Only the Brain, given real text to
         # reason over, can propose ones - never this function guessing
@@ -5964,13 +6202,19 @@ def clip_video(request: CapabilityRequest) -> TaskResult:
             )
 
         decision = request.converse(request.task, notes)
-        if not decision.is_decided or not parse_clip_specs(decision.reason):
+        proposed = (
+            [(start, end) for start, end in clip_ranges(decision.reason or "") if end > start]
+            if decision.is_decided else []
+        )
+        if not proposed:
             return TaskResult.failure(
                 request.task, request.own_name,
                 "I read the transcript but couldn't settle on real clip "
                 f"boundaries from it ({decision.reason or 'no usable answer'}).",
             )
-        content = f"{video_path}\n{decision.reason}"
+        # Only ranges that can be cut travel on: an impossible range a model
+        # proposed is dropped here rather than failing the whole cut.
+        content = f"{video_path}\n" + ", ".join(f"{start:g}-{end:g}" for start, end in proposed)
 
     if not content.startswith(video_path):
         # The source travels on its own first line: a stored artifact's path
@@ -7131,6 +7375,53 @@ CURRENT_DATETIME = ManagerCapability(
     # false positives - "I'm tired today" scores one point on "today"
     # and nothing else scores at all, answering an emotional remark with
     # a date announcement. See small_talk's identical reasoning above.
+    scoreable=False,
+)
+
+
+# ---------------------------------------------------------------------------
+# P11W-N3 (2026-12-14): basic arithmetic, exactly, with no model
+# ---------------------------------------------------------------------------
+
+def arithmetic_intent(task: Task, participants: Sequence[str] = ()) -> bool:
+    """The whole request is an arithmetic question - numbers joined by
+    operators, nothing left over but asking words (src/manager/arithmetic.py)."""
+    from src.manager.arithmetic import is_arithmetic
+
+    return is_arithmetic(task.description)
+
+
+def arithmetic(request: CapabilityRequest) -> TaskResult:
+    """Work it out exactly - the same answer in Half Brain as in Full Brain,
+    because it was never a matter of judgement."""
+    from src.manager.arithmetic import ArithmeticError_, work_out
+
+    try:
+        worked = work_out(request.task.description)
+    except ArithmeticError_ as exc:
+        return TaskResult.failure(request.task, request.own_name, f"I can't give an answer to that: {exc}.")
+    except ValueError:
+        return TaskResult.failure(request.task, request.own_name, "I couldn't read that as arithmetic.")
+    return TaskResult.success(
+        request.task, request.own_name, worked.text,
+        payload={"handled_by": "arithmetic", "expression": worked.expression, "exact": worked.exact},
+    )
+
+
+ARITHMETIC = ManagerCapability(
+    authority="every_agent",
+    name="arithmetic",
+    self_contained=True,
+    self_contained_reason="exact arithmetic - deterministic, and nothing a domain expert answers better",
+    completes_request=True,
+    anywhere=True,
+    capabilities=frozenset({"arithmetic"}),
+    handle=arithmetic,
+    description=(
+        "Works out basic arithmetic exactly - + - x /, percentages, powers, square roots, brackets - "
+        "with no model, so Half Brain answers it as well as Full Brain."
+    ),
+    claims=arithmetic_intent,
     scoreable=False,
 )
 
@@ -8899,6 +9190,21 @@ def knowledge_intent(task: Task, participants: Sequence[str] = ()) -> bool:
     # when the own-corpus reading was generalized (Phase 11 closure).
     if read_back_intent(task, participants):
         return False
+    # GM-03: "when did the cart stop in the video" is about what the recording
+    # shows over time - perceive_media's own shape - never settled knowledge.
+    if perceive_media_intent(task, participants):
+        return False
+    # GM-05: "what is in the loading bay", "where is the forklift" ask about
+    # things the ecosystem really positions - spatial_model's own shape (it
+    # claims only declared zones and positioned things), never settled knowledge.
+    from src.manager.ecosystem_capabilities import spatial_model_intent, speaker_separation_intent
+
+    if spatial_model_intent(task, participants):
+        return False
+    # GM-14: "who spoke when in this recording" asks about the voices in a
+    # medium - speaker_separation's own shape - never settled knowledge.
+    if speaker_separation_intent(task, participants):
+        return False
     # Agent-autonomous voice selection checkpoint, the identical
     # reasoning general_assistance_intent's own yield-checks already
     # apply: "find me a voice that sounds professional for this
@@ -9165,9 +9471,9 @@ def _knowledge_without_reasoning(
         request.task,
         request.own_name,
         (
-            f"I found {len(evidence.notes)} relevant passage(s) in your own "
-            f"material, but I can't reason about them yet - {why} - so I "
-            f"would rather say so than guess.{reading_hint}"
+            f"I can't reason about this yet - {why} - so I would rather say so than "
+            f"guess. All I could look up was {evidence.describe_held()} - and "
+            f"without reasoning I won't claim any of it answers this.{reading_hint}"
             " If you are after something written in it, ask for that directly - "
             "\"what time does the train leave?\", \"find the deadline in this document\" - "
             "and I will quote it back to you."
@@ -10189,6 +10495,13 @@ def image_transform_intent(task: Task, participants: Sequence[str] = ()) -> bool
     text = str(task.description or "")
     if not _IMAGE_NOUN.search(text) or _IMAGE_OF_SUBJECT.search(text) or _IMAGE_QUESTION.search(text):
         return False
+    # GM-05: reconstructing a depth image, height map or stereo pair into 3D
+    # structure is measurement - spatial_model's own shape - never a picture
+    # technique applied to the picture.
+    from src.manager.ecosystem_capabilities import spatial_model_intent
+
+    if spatial_model_intent(task, participants):
+        return False
     techniques = current_techniques()
     return (
         technique_for_request(text, techniques) is not None
@@ -10762,6 +11075,13 @@ _MODEL3D_SUBJECT = re.compile(
 
 def create_3d_model_intent(task: Task, participants: Sequence[str] = ()) -> bool:
     text = str(task.description or "")
+    # GM-05: "reconstruct this depth image into a 3D model" asks for the
+    # structure a capture measured, never parts described or invented -
+    # spatial_model's own shape, whose name sorts later.
+    from src.manager.ecosystem_capabilities import spatial_model_intent
+
+    if spatial_model_intent(task, participants):
+        return False
     return bool(_MODEL3D_REQUEST.search(text)) and not re.match(r"^\s*(?:what|why|how|is|are|does|do)\b", text, re.IGNORECASE)
 
 
@@ -11573,12 +11893,16 @@ def _personal_context_query_defers(task: Task, participants: Sequence[str] = ())
     an age or date derivation, the clock, or an explicit "what do you
     remember about" (recall_memory, which reads the same canonical store)."""
     text = task.description
+    # GM-10: "what am I pointing at" asks about the room's input, not the person.
+    from src.manager.ecosystem_capabilities import spatial_interaction_intent
+
     return bool(
         calendar_retrieve_intent(text) or extract_calendar_period_query(text)
         or list_tasks_intent(text) or list_recordings_intent(text)
         or temporal_derivation_intent(task, participants)
         or current_datetime_intent(task, participants)
         or recall_memory_intent(task, participants)
+        or spatial_interaction_intent(task, participants)
     )
 
 
@@ -12442,6 +12766,10 @@ def transcribe_media(request: CapabilityRequest) -> TaskResult:
         return TaskResult.failure(
             request.task, request.own_name, f"I couldn't transcribe {name}: {outcome.error}",
         )
+    # GM-14: the voices a person named in this recording are called by name.
+    from src.manager.ecosystem_capabilities import speaker_names_applied
+
+    outcome = dataclass_replace(outcome, output=speaker_names_applied(artifact_id, outcome.output)) if artifact_id else outcome
     # Kept as a readable document derived from the recording, so later
     # questions ("what was decided in it?") and "read it to me" reach its
     # words without transcribing again. One transcript per recording: an
@@ -12477,6 +12805,309 @@ TRANSCRIBE_MEDIA = ManagerCapability(
     scoreable=False,
 )
 
+# ---------------------------------------------------------------------------
+# GM campaign: the ecosystem's general mechanisms, reached from conversation.
+# The claims and handlers live in src/manager/ecosystem_capabilities.py, which
+# holds the one thing they share and nothing above needs: the live vocabulary
+# of what the ecosystem currently observes, watches and is connected to.
+# ---------------------------------------------------------------------------
+
+from src.manager.ecosystem_capabilities import (  # noqa: E402 - defined after everything they build on
+    condition_watch,
+    condition_watch_intent,
+    ecosystem_events,
+    ecosystem_events_intent,
+    entity_groups,
+    entity_groups_intent,
+    observation_history,
+    observation_history_intent,
+    observation_watch,
+    observation_watch_intent,
+    sensitivity_rules,
+    sensitivity_rules_intent,
+    series_analysis,
+    series_analysis_intent,
+    live_view,
+    live_view_intent,
+    spatial_model,
+    spatial_model_intent,
+    capture_policy,
+    capture_policy_intent,
+    project_artifact,
+    project_artifact_intent,
+    speaker_separation,
+    speaker_separation_intent,
+    deployment,
+    deployment_intent,
+    supervised_task,
+    supervised_task_intent,
+    spatial_interaction,
+    spatial_interaction_intent,
+)
+
+_ECOSYSTEM_STATE_REASON = (
+    "reads or declares the ecosystem's own observed state - one store the orchestrator keeps for the whole "
+    "system, not work inside any specialist's area"
+)
+
+OBSERVATION_HISTORY = ManagerCapability(
+    name="observation_history",
+    capabilities=frozenset({"observation_history"}),
+    handle=observation_history,
+    description=(
+        "What an observed entity was over time - history, a window, min/max/mean/change - from the "
+        "ecosystem's observation store (GM-01). Never a live read; never invents a reading."
+    ),
+    claims=observation_history_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+    operates_on_connections=True,
+)
+
+OBSERVATION_WATCH = ManagerCapability(
+    name="observation_watch",
+    capabilities=frozenset({"observation_watch"}),
+    handle=observation_watch,
+    description=(
+        "Starts or stops watching something a connection can safely read - sampled on a schedule, or "
+        "listened to when it streams - so its history is kept (GM-01, GM-04)."
+    ),
+    claims=observation_watch_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+    operates_on_connections=True,
+)
+
+CONDITION_WATCH = ManagerCapability(
+    name="condition_watch",
+    capabilities=frozenset({"condition_watch"}),
+    handle=condition_watch,
+    description=(
+        "\"Tell me when <something observed> goes above/below/stops reporting ...\" and \"if <...>, <do "
+        "something>\": a declared condition over observations that notifies, or proposes an action and "
+        "waits for a yes - never acts alone (GM-02). Also lists and cancels conditions."
+    ),
+    claims=condition_watch_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+    operates_on_connections=True,
+)
+
+LIVE_VIEW = ManagerCapability(
+    name="live_view",
+    capabilities=frozenset({"live_view"}),
+    handle=live_view,
+    description=(
+        "Live views - dashboards and operational screens whose widgets are bound to observed readings, their "
+        "history (optionally through a series technique), groups, events or what a camera saw, redrawn as the "
+        "data changes; served at live/<view> and as a workspace panel (GM-06). Views only ever read."
+    ),
+    claims=live_view_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+    operates_on_connections=True,
+)
+
+SERIES_ANALYSIS = ManagerCapability(
+    name="series_analysis",
+    capabilities=frozenset({"series_analysis"}),
+    handle=series_analysis,
+    description=(
+        "What can be found in a history of readings - smoothing, rate of change, peaks and dips, unusual readings, "
+        "changes of level, repeating patterns, and how two histories relate - through the governed series "
+        "technique registry (GM-09). Measurements, never invention; refuses when there is too little to say."
+    ),
+    claims=series_analysis_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+    operates_on_connections=True,
+)
+
+ENTITY_GROUPS = ManagerCapability(
+    name="entity_groups",
+    capabilities=frozenset({"entity_groups"}),
+    handle=entity_groups,
+    description=(
+        "Groups of things that belong together across different connections (a room, a line, a field): "
+        "declare and reshape them, read all their members at once with group-wide aggregates, and act on "
+        "every member - each step listed and confirmed first (GM-15)."
+    ),
+    claims=entity_groups_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+    # A group's members are connections; naming one never means running one
+    # of its operations directly - a group action goes through its own
+    # confirmation listing every member's step.
+    operates_on_connections=True,
+)
+
+SENSITIVITY_RULES = ManagerCapability(
+    name="sensitivity_rules",
+    capabilities=frozenset({"sensitivity_rules"}),
+    handle=sensitivity_rules,
+    description=(
+        "The owner's rules for handling personal information: which words, sources and kinds of record are "
+        "personal, sensitive or restricted, and how long each level is kept (GM-13)."
+    ),
+    claims=sensitivity_rules_intent,
+    scoreable=False,
+    completes_request=True,
+    authority="manager",
+    authority_reason="how the owner's personal information is handled is the owner's own governance, set through the orchestrator",
+    self_contained=True,
+    self_contained_reason="declares the owner's own policy over every agent's information - no specialist's area",
+    # "mark readings from <connection> as sensitive" takes the connection as
+    # its object; it never performs one of its operations.
+    operates_on_connections=True,
+)
+
+SPATIAL_MODEL = ManagerCapability(
+    name="spatial_model",
+    capabilities=frozenset({"spatial_model"}),
+    handle=spatial_model,
+    description=(
+        "Where observed things are in real units - on a calibrated site's ground and on the Earth - how far one "
+        "went and how fast, how far apart two are, what is inside a declared zone; declares and removes zones; and "
+        "reconstructs a depth image, height map or stereo pair into a measured 3D model (GM-05). Measures what was "
+        "observed; never guesses a calibration."
+    ),
+    claims=spatial_model_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+    operates_on_connections=True,
+)
+
+CAPTURE_POLICY = ManagerCapability(
+    name="capture_policy",
+    capabilities=frozenset({"capture_policy"}),
+    handle=capture_policy,
+    description=(
+        "The owner's consented capture pipeline (GM-12): which kinds of capture are understood on their own "
+        "(transcribed, kept as a document, organised into memory, summarised by day), pauses, how long raw media is "
+        "kept, which words are redacted - and summaries of a day. Nothing becomes automatic unless the owner says so."
+    ),
+    claims=capture_policy_intent,
+    scoreable=False,
+    completes_request=True,
+    authority="manager",
+    authority_reason="what may be captured and understood about the owner's life is the owner's own governance",
+    self_contained=True,
+    self_contained_reason="sets the owner's own policy over every capture any agent holds - no specialist's area",
+)
+
+PROJECT_ARTIFACT = ManagerCapability(
+    name="project_artifact",
+    capabilities=frozenset({"project_artifact"}),
+    handle=project_artifact,
+    description=(
+        "Multi-file projects created, run, tested and versioned as one artifact (GM-07): from files given as "
+        "fenced blocks named by path, files shared here or artifacts named by id; changed file by file (each change "
+        "a new version of the whole); assets imported with their provenance; run in the artifact runtime and tested "
+        "against the project's own checks. With a reasoning model, written from a description and corrected once "
+        "from its real errors."
+    ),
+    claims=project_artifact_intent,
+    scoreable=False,
+    completes_request=True,
+)
+
+SPEAKER_SEPARATION = ManagerCapability(
+    name="speaker_separation",
+    capabilities=frozenset({"speaker_separation"}),
+    handle=speaker_separation,
+    description=(
+        "How many voices a recording holds and who spoke when, through the speaker-separation axis (GM-14) - in Half "
+        "Brain, with no hearing engine needed; who said what when a hearing engine is configured too; and the names "
+        "a person gives those voices, kept beside the recording. Never identifies anyone by itself."
+    ),
+    claims=speaker_separation_intent,
+    scoreable=False,
+    completes_request=True,
+)
+
+DEPLOYMENT = ManagerCapability(
+    name="deployment",
+    capabilities=frozenset({"deployment"}),
+    handle=deployment,
+    description=(
+        "Publishes a created artifact - a project, a page, code, a document, media - to a destination the owner "
+        "declared (a folder or network share, or a declared connection's operation), only after the person confirms "
+        "the exact plan; verifies it by reading every file back; keeps the history; rolls back to the exact earlier "
+        "version (GM-08)."
+    ),
+    claims=deployment_intent,
+    scoreable=False,
+    completes_request=True,
+    authority="manager",
+    authority_reason="publishing to the owner's destinations changes something outside the system - the owner's call, through the orchestrator",
+    self_contained=True,
+    self_contained_reason="publishes to the owner's declared destinations - no specialist's area",
+    operates_on_connections=True,
+)
+
+SUPERVISED_TASK = ManagerCapability(
+    name="supervised_task",
+    capabilities=frozenset({"supervised_task"}),
+    handle=supervised_task,
+    description=(
+        "Long-running work a connected device does, supervised (GM-11): started on a yes, its progress read on the "
+        "ecosystem's clock and kept as observations, paused/resumed/cancelled through the device's own declared "
+        "operations on a yes, and on a failure or a stall a recovery proposed - run only when a person approves."
+    ),
+    claims=supervised_task_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+    operates_on_connections=True,
+)
+
+SPATIAL_INTERACTION = ManagerCapability(
+    name="spatial_interaction",
+    capabilities=frozenset({"spatial_interaction"}),
+    handle=spatial_interaction,
+    description=(
+        "Gesture, gaze and pointing as input (GM-10): what each stands for, declared as words said through the "
+        "conversation door (so every gate applies); anchors placed in physical space, optionally showing a surface or a "
+        "live view; and what was just pointed at, which gives 'this' and 'that' their object."
+    ),
+    claims=spatial_interaction_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+    # "when I pinch at the lamp ..." names a connection as an input's target;
+    # it never performs one of its operations.
+    operates_on_connections=True,
+)
+
+ECOSYSTEM_EVENTS = ManagerCapability(
+    name="ecosystem_events",
+    capabilities=frozenset({"ecosystem_events"}),
+    handle=ecosystem_events,
+    description="What the declared conditions have raised - recent events and any proposal awaiting a yes (GM-02).",
+    claims=ecosystem_events_intent,
+    scoreable=False,
+    completes_request=True,
+    self_contained=True,
+    self_contained_reason=_ECOSYSTEM_STATE_REASON,
+)
+
+
 MANAGER_CAPABILITIES: dict[str, ManagerCapability] = {
     SELF_DESCRIPTION.name: SELF_DESCRIPTION,
     ROSTER_REPORT.name: ROSTER_REPORT,
@@ -12492,6 +13123,8 @@ MANAGER_CAPABILITIES: dict[str, ManagerCapability] = {
     CORRECT_MEMORY.name: CORRECT_MEMORY,
     LIVE_INFORMATION.name: LIVE_INFORMATION,
     IMAGE_ANALYSIS.name: IMAGE_ANALYSIS,
+    # GM-03: structured perception - find, follow, count.
+    PERCEIVE_MEDIA.name: PERCEIVE_MEDIA,
     # Pre-Stage-9 Campaign 8: was this image edited or generated - evidence only.
     IMAGE_AUTHENTICITY.name: IMAGE_AUTHENTICITY,
     # Whole-ecosystem campaign: image transformation/enhancement/reconstruction
@@ -12522,6 +13155,8 @@ MANAGER_CAPABILITIES: dict[str, ManagerCapability] = {
     # Foundation Repair #1: current day/date/month/year, from the real
     # calendar - never a stored fact, never the Brain.
     CURRENT_DATETIME.name: CURRENT_DATETIME,
+    # P11W-N3: exact arithmetic with no model.
+    ARITHMETIC.name: ARITHMETIC,
     MILESTONE_RECOGNITION.name: MILESTONE_RECOGNITION,
     COMMUNICATION.name: COMMUNICATION,
     PERSONAL_RECURRING_EVENTS.name: PERSONAL_RECURRING_EVENTS,
@@ -12550,6 +13185,22 @@ MANAGER_CAPABILITIES: dict[str, ManagerCapability] = {
     CREATE_3D_MODEL.name: CREATE_3D_MODEL,
     # Pre-Stage-9 Campaign 9: translation, named and honest.
     TRANSLATE.name: TRANSLATE,
+    # GM campaign.
+    OBSERVATION_HISTORY.name: OBSERVATION_HISTORY,
+    OBSERVATION_WATCH.name: OBSERVATION_WATCH,
+    CONDITION_WATCH.name: CONDITION_WATCH,
+    ECOSYSTEM_EVENTS.name: ECOSYSTEM_EVENTS,
+    SENSITIVITY_RULES.name: SENSITIVITY_RULES,
+    ENTITY_GROUPS.name: ENTITY_GROUPS,
+    SERIES_ANALYSIS.name: SERIES_ANALYSIS,
+    LIVE_VIEW.name: LIVE_VIEW,
+    SPATIAL_MODEL.name: SPATIAL_MODEL,
+    CAPTURE_POLICY.name: CAPTURE_POLICY,
+    PROJECT_ARTIFACT.name: PROJECT_ARTIFACT,
+    SPEAKER_SEPARATION.name: SPEAKER_SEPARATION,
+    DEPLOYMENT.name: DEPLOYMENT,
+    SUPERVISED_TASK.name: SUPERVISED_TASK,
+    SPATIAL_INTERACTION.name: SPATIAL_INTERACTION,
 }
 
 # Used when a task reaches the Manager without matching any handler's words.
@@ -12656,6 +13307,21 @@ def select_capability(
         and names_a_language_target(task.description)
     ):
         return translate
+
+    # GM-07, the same rule for something to be built: a request to create a
+    # project describes what the project should do, and the description is
+    # never itself a request. "Build a multi-file project ... that shows the
+    # current time" also has the shape current_datetime claims, and the claim
+    # pass below goes by name - so it told the time (found with the real local
+    # model). Only an unmistakable creation of a project is taken here.
+    from src.manager.ecosystem_capabilities import creates_a_project
+
+    project = registry.get("project_artifact")
+    if (
+        project is not None and project.claims is not None and creates_a_project(task.description)
+        and project.claims(task, participants)
+    ):
+        return project
 
     # A handler that recognises its own request is asked first. Sorted by name
     # so the answer is total and repeatable, exactly as the scoring below is,

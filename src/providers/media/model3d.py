@@ -438,6 +438,63 @@ def assemble_glb(parts: Sequence[Part], *, title: str = "model", motion: "str | 
             + struct.pack("<II", len(binary), 0x004E4942) + bytes(binary))
 
 
+def surface_glb(vertices, triangles, *, title: str = "surface", colour=(168, 176, 188)) -> bytes:
+    """One measured surface (GM-05 reconstruction) as a GLB - the same
+    container ``assemble_glb`` writes, holding a single mesh whose vertices
+    are the measured points themselves (never smoothed or invented), with
+    per-vertex normals averaged from the triangles that share them, so
+    ``inspect_glb`` reads it back and any glTF viewer lights it."""
+    vertices = np.asarray(vertices, dtype="<f4").reshape(-1, 3)
+    triangles = np.asarray(triangles, dtype="<u4").reshape(-1, 3)
+    if not len(vertices) or not len(triangles):
+        raise Model3DError("a surface needs at least one triangle")
+    if int(triangles.max()) >= len(vertices):
+        raise Model3DError("a triangle names a vertex the surface does not have")
+    a, b, c = (vertices[triangles[:, k]].astype(np.float64) for k in range(3))
+    face = np.cross(b - a, c - a)
+    normals = np.zeros((len(vertices), 3), dtype=np.float64)
+    for k in range(3):
+        np.add.at(normals, triangles[:, k], face)
+    length = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = np.where(length > 0, normals / np.where(length > 0, length, 1.0), np.array([0.0, 1.0, 0.0]))
+    binary = bytearray()
+    views: list = []
+
+    def add_view(data: bytes, target: int) -> int:
+        while len(binary) % 4:
+            binary.append(0)
+        views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(data), "target": target})
+        binary.extend(data)
+        return len(views) - 1
+
+    position = add_view(vertices.tobytes(), 34962)
+    normal = add_view(normals.astype("<f4").tobytes(), 34962)
+    index = add_view(triangles.reshape(-1).tobytes(), 34963)
+    while len(binary) % 4:
+        binary.append(0)
+    document = {
+        "asset": {"version": "2.0", "generator": "measured surface"},
+        "scene": 0, "scenes": [{"name": title[:80], "nodes": [0]}],
+        "nodes": [{"name": title[:80] or "surface", "mesh": 0}],
+        "meshes": [{"name": title[:80] or "surface", "primitives": [{
+            "attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2, "material": 0, "mode": 4}]}],
+        "materials": [{"name": "surface", "doubleSided": True, "pbrMetallicRoughness": {
+            "baseColorFactor": [v / 255 for v in colour] + [1.0], "metallicFactor": 0.0, "roughnessFactor": 0.9}}],
+        "accessors": [
+            {"bufferView": position, "componentType": 5126, "count": len(vertices), "type": "VEC3",
+             "min": [float(v) for v in vertices.min(axis=0)], "max": [float(v) for v in vertices.max(axis=0)]},
+            {"bufferView": normal, "componentType": 5126, "count": len(vertices), "type": "VEC3"},
+            {"bufferView": index, "componentType": 5125, "count": int(triangles.size), "type": "SCALAR"},
+        ],
+        "bufferViews": views, "buffers": [{"byteLength": len(binary)}],
+    }
+    json_bytes = json.dumps(document, separators=(",", ":")).encode("utf-8")
+    json_bytes += b" " * ((4 - len(json_bytes) % 4) % 4)
+    total = 12 + 8 + len(json_bytes) + 8 + len(binary)
+    return (struct.pack("<III", 0x46546C67, 2, total) + struct.pack("<II", len(json_bytes), 0x4E4F534A) + json_bytes
+            + struct.pack("<II", len(binary), 0x004E4942) + bytes(binary))
+
+
 @dataclass(frozen=True)
 class Model3DReport:
     valid: bool

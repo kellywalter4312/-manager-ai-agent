@@ -71,7 +71,9 @@ def unverified_reasoning(manager: Any) -> tuple[Observation, ...]:
     before anyone asks a question, and that is worth knowing early.
     """
     profile = assess_manager(manager)
-    if profile.is_full_brain or profile.availability.is_known_broken:
+    # Audit D5 (2026-12-14): a verified local model has answered - it is not
+    # "configured but never proven", whatever its size.
+    if profile.has_model_reasoning or profile.availability.is_known_broken:
         return ()
     if profile.brain_provider in (None, "null") and profile.router_provider in (
         None,
@@ -103,7 +105,7 @@ def specialists_without_reasoning(manager: Any) -> tuple[Observation, ...]:
     equipped the Manager and forgot the specialists is a configuration nobody
     intended, and it is invisible unless somebody looks.
     """
-    if not assess_manager(manager).is_full_brain:
+    if not assess_manager(manager).has_model_reasoning:
         return ()
 
     skills = getattr(manager, "own_skills", None)
@@ -117,7 +119,7 @@ def specialists_without_reasoning(manager: Any) -> tuple[Observation, ...]:
         if brain is None:
             continue
         profile = assess_cognition(brain)
-        if not profile.is_full_brain:
+        if not profile.has_model_reasoning:
             findings.append(
                 Observation(
                     subject=agent.name,

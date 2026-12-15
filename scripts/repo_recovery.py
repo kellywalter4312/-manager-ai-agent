@@ -93,24 +93,31 @@ class GitState:
         return "\n".join(lines)
 
 
-def _git(*args: str) -> str:
+def _git(*args: str, root: "Path | None" = None) -> str:
+    # --no-optional-locks: reading the state must never write it - a plain
+    # `git status` refreshes .git/index, a write into the repository being
+    # inspected (audit D8, 2026-12-14).
     result = subprocess.run(
-        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+        ["git", "--no-optional-locks", *args], cwd=root or REPO_ROOT, capture_output=True, text=True, check=True
     )
     return result.stdout
 
 
-def current_git_state() -> GitState:
+def current_git_state(root: "Path | None" = None) -> GitState:
     """The repository's real, current git state - committed vs
     uncommitted, tracked-modified vs untracked vs staged - read fresh
     every call. This is Requirements A and B: what exists now, and what
     of it is (and is not) part of the committed project history.
-    """
-    branch = _git("rev-parse", "--abbrev-ref", "HEAD").strip()
-    commit = _git("rev-parse", "HEAD").strip()
-    commit_message = _git("log", "-1", "--format=%s").strip()
 
-    porcelain = _git("status", "--porcelain").splitlines()
+    ``root`` is the repository to read - this one by default. A test that
+    must *change* a working tree to prove detection gives its own
+    throwaway repository, never this one (audit D8, 2026-12-14).
+    """
+    branch = _git("rev-parse", "--abbrev-ref", "HEAD", root=root).strip()
+    commit = _git("rev-parse", "HEAD", root=root).strip()
+    commit_message = _git("log", "-1", "--format=%s", root=root).strip()
+
+    porcelain = _git("status", "--porcelain", root=root).splitlines()
     modified_tracked: list[str] = []
     untracked: list[str] = []
     staged: list[str] = []

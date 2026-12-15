@@ -87,6 +87,12 @@ class BrainDecision:
     delegate_to: str | None = None
     steps: tuple[str, ...] = field(default_factory=tuple)
     source: str = ""
+    # The composed answer exactly as the model wrote it - line breaks and
+    # indentation kept. ``reason`` is normalised to one line for logs and
+    # display, which is right for a sentence and destroys a file: code, a
+    # multi-file project (GM-07) or anything whose layout is its meaning reads
+    # this instead. Empty for every decision that composed nothing.
+    text: str = field(default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if isinstance(self.action, str) and not isinstance(self.action, BrainAction):

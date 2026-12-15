@@ -64,6 +64,12 @@ def adapter(monkeypatch, *, play_result: bool = True, engine=None):
         instance._engine = engine
     else:
         instance._engine = fake_engine()
+    # Audit D8 (2026-12-14): "never real inference" includes never the real
+    # voices archive. These tests failed on any machine without the owner's
+    # gitignored data/voices/kokoro/voices.npz, because the installed-voices
+    # check read it. The voices they speak with are declared installed here.
+    instance._styles = {"am_eric": object(), "bm_daniel": object()}
+    monkeypatch.setattr(instance, "_default_archive_ids", lambda: frozenset({"am_eric", "bm_daniel"}))
     monkeypatch.setattr(kokoro_speech_provider, "_play_wav_bytes", lambda audio: play_result)
     return instance
 
@@ -196,6 +202,10 @@ class TestGenuineSpeakSucceedsAgainstAFakeEngine:
             SimpleNamespace(Kokoro=FakeKokoro),
         )
         speech = KokoroSpeechAdapter()
+        # Audit D8: the voice is declared installed here, not read from the
+        # owner's local archive (see adapter() above).
+        speech._styles = {"am_eric": object()}
+        monkeypatch.setattr(speech, "_default_archive_ids", lambda: frozenset({"am_eric"}))
         voice = VoiceProfile(key="alfred", style={"kokoro_voice_id": "am_eric"})
         speech.speak("one", voice)
         speech.speak("two", voice)

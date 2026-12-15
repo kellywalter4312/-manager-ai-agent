@@ -198,6 +198,8 @@ class TestHandlersAreSelectedThroughTheRegistry:
             # assertion had been failing since. Restored rather than
             # loosened: an exact list is the whole point of the test.
             "about_self",
+            # P11W-N3: exact arithmetic with no model.
+            "arithmetic",
             # Generalized Personal Organization/Calendar checkpoint: real,
             # structured calendar items - dates, times, durations, weekly
             # recurrence - built on the personal-context mechanism, never
@@ -206,6 +208,9 @@ class TestHandlersAreSelectedThroughTheRegistry:
             # Real Audio Recording/Capture checkpoint: discards an
             # in-progress recording session without saving it.
             "cancel_recording",
+            # GM-12: the owner's consented capture pipeline - consent, pause,
+            # retention, redaction - and day summaries.
+            "capture_policy",
             # Video-clipping checkpoint: cutting real clips from an
             # existing video - deterministic given explicit timestamps,
             # Brain-assisted (over given text only, never raw video/
@@ -219,6 +224,9 @@ class TestHandlersAreSelectedThroughTheRegistry:
             # state - four handlers, one per operation, each recognised by
             # its own marker shape rather than the ordinary word "task".
             "complete_task",
+            # GM campaign: a declared condition over observations that
+            # notifies, or proposes and waits for a yes (GM-02).
+            "condition_watch",
             "connected_action",
             # Phase 2 (Memory & Personal Context): replaces or invalidates
             # an existing memory when the user explicitly corrects it -
@@ -239,9 +247,15 @@ class TestHandlersAreSelectedThroughTheRegistry:
             "create_diagram",
             "create_task",
             "current_datetime",
+            # GM-08: publishing to a declared destination, confirmed first.
+            "deployment",
             # Phase 10: opens, continues, concludes or cancels a discussion
             # among the room's participants (Manager-only).
             "discussion",
+            # GM campaign: what declared conditions have raised (GM-02).
+            "ecosystem_events",
+            # GM-15: groups of things across connections.
+            "entity_groups",
             "forget",
             "general_assistance",
             # Phase 3 (Knowledge, Research & Live Information): composes a
@@ -273,13 +287,21 @@ class TestHandlersAreSelectedThroughTheRegistry:
             "list_recordings",
             "list_tasks",
             "live_information",
+            # GM-06: live views bound to observed data.
+            "live_view",
             "media_production",
             "milestone_recognition",
+            # GM campaign: what an observed entity was over time, and
+            # declaring what to watch (GM-01).
+            "observation_history",
+            "observation_watch",
             "open_conversation",
             # Phase 10: excusing a participant from the room, the mirror of
             # invitation (Manager-only).
             "participant_dismissal",
             "participant_invitation",
+            # GM-03: find, follow and count what is in a picture or recording.
+            "perceive_media",
             # Generalized user knowledge/personal-context checkpoint: a
             # self-declared, updatable fact about the person - a skill,
             # a schedule, an organisational context - so a later
@@ -289,6 +311,8 @@ class TestHandlersAreSelectedThroughTheRegistry:
             # Whole-ecosystem campaign: personal guidance across the person's own sources.
             "personal_guidance",
             "personal_recurring_events",
+            # GM-07: many files created, run, tested and versioned as one artifact.
+            "project_artifact",
             # Pre-Stage-9 Campaign 7: reads back kept notes, schedule and
             # tasks in full, from the stores that already own them.
             "read_back",
@@ -320,7 +344,17 @@ class TestHandlersAreSelectedThroughTheRegistry:
             # real, currently-available voice matching a requested
             # language/accent, never overriding an explicit user choice.
             "select_voice",
+            # GM campaign: the owner's rules for personal information (GM-13).
+            "sensitivity_rules",
+            # GM-09: what can be found in a history of readings.
+            "series_analysis",
             "small_talk",
+            # GM-10: what gestures, looks and points stand for; anchors in space.
+            "spatial_interaction",
+            # GM-05: where observed things are in real units; zones; reconstruction.
+            "spatial_model",
+            # GM-14: how many voices, who spoke when, and naming them.
+            "speaker_separation",
             # Real Audio Recording/Capture checkpoint: opens/stops a real
             # recording session - never a capture itself (only a browser
             # can do that), just the one shared, live signal both a
@@ -328,6 +362,8 @@ class TestHandlersAreSelectedThroughTheRegistry:
             # route read and write.
             "start_recording",
             "stop_recording",
+            # GM-11: long-running device work, supervised.
+            "supervised_task",
             "temporal_derivation",
             "transcribe_media",
             # Pre-Stage-9 Campaign 9: translation, named and honest.
