@@ -1328,6 +1328,12 @@ _UPLOAD_SOURCES = frozenset({"conversation", "control_center"})
 # before it is read into memory.
 MAX_POST_BYTES = (MAX_SUPPLIED_FILE_BYTES * 4) // 3 + 64 * 1024
 
+# Phase 11 closure (2026-12-15, ledger P11Y-08): a refused request's body is
+# drained before its connection closes - at most this much, for at most this
+# long, discarded and never parsed. See SnapshotHandler._discard_unread_body.
+REFUSED_BODY_DRAIN_BYTES = 1024 * 1024
+REFUSED_BODY_DRAIN_SECONDS = 2.0
+
 
 def _json_error(status: int, message: str) -> tuple[int, bytes, str]:
     return status, json.dumps({"error": message}).encode("utf-8"), "application/json; charset=utf-8"
@@ -1837,6 +1843,7 @@ class SnapshotHandler(BaseHTTPRequestHandler):
         if gate is None:
             self.close_connection = True
             self._respond(*_json_error(503, "this server was started without its access gate"))
+            self._discard_unread_body()
             return False
         verdict = gate.check(method, self.path, self.headers)
         if verdict.allowed:
@@ -1847,7 +1854,36 @@ class SnapshotHandler(BaseHTTPRequestHandler):
             self._respond(verdict.status, b"", "text/plain; charset=utf-8", headers=(("Location", verdict.redirect),))
         else:
             self._respond(*_json_error(verdict.status, verdict.reason))
+        self._discard_unread_body()
         return False
+
+    def _discard_unread_body(self) -> None:
+        """Drain a refused request's body before the connection closes.
+
+        The gate decides before a byte of the body is read (Audit D7), and that
+        stays true: what is drained here is discarded, never parsed, never kept.
+        It has to be drained because a socket closed over unread input is reset
+        rather than closed, and on Windows the reset can overtake the refusal
+        already sent - the client then sees "connection aborted" instead of its
+        401/403/415 (Phase 11 closure, ledger P11Y-08). Bounded in bytes and in
+        time, so a client that declares a body it never sends, or a huge one,
+        costs a few seconds at most; past the bound the connection closes as
+        it always did."""
+        try:
+            remaining = min(int(self.headers.get("Content-Length") or 0), REFUSED_BODY_DRAIN_BYTES)
+        except (TypeError, ValueError):
+            return
+        if remaining <= 0:
+            return
+        try:
+            self.connection.settimeout(REFUSED_BODY_DRAIN_SECONDS)
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib's naming, not ours to change
         if not self._admit("GET"):
@@ -1901,6 +1937,7 @@ class SnapshotHandler(BaseHTTPRequestHandler):
             "/input",
         ):
             self._respond(404, b"not found", "text/plain; charset=utf-8")
+            self._discard_unread_body()
             return
         # Audit D7: decided before a byte of the body is read.
         if not self._admit("POST"):
@@ -1910,6 +1947,7 @@ class SnapshotHandler(BaseHTTPRequestHandler):
         if length > MAX_POST_BYTES:
             status, body, content_type = _json_error(413, "request body too large")
             self._respond(status, body, content_type)
+            self._discard_unread_body()
             return
         raw = self.rfile.read(length) if length > 0 else b""
         try:
