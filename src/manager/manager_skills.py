@@ -436,6 +436,8 @@ class ManagerSkills(BaseAgent):
         return SystemFacts(
             permits=self._tools.permits,
             mode=profile.mode.label if profile is not None else "HALF BRAIN",
+            mode_reason=str(getattr(profile, "reason", "") or "") if profile is not None
+            else "no reasoning Brain is wired to me",
             has_model=bool(profile is not None and profile.has_model_reasoning),
             enabled=frozenset(self._capabilities),
             engines=engines,
@@ -498,11 +500,7 @@ class ManagerSkills(BaseAgent):
         declares. Split out so both ``claims`` (recognition) and ``owns``
         (ownership) rest on exactly the same set of in-progress facts.
         """
-        if (
-            self._activity_sessions.pending_clarification(self.name) is not None
-            or self._activity_sessions.activity(self.name) is not None
-            or self._activity_sessions.pending_confirmation(self.name) is not None
-        ):
+        if self._answers_what_is_in_progress(task):
             return True
         # Pre-Stage-9 Campaign 2: a reply to an open "which one did you
         # mean?" correction question is this Manager's, whatever a specialist
@@ -519,6 +517,30 @@ class ManagerSkills(BaseAgent):
         # (a declared website or service) is this Manager's - never delegated
         # away on a specialist's incidental word overlap.
         return self._names_equipped_connection(task.description)
+
+    def _answers_what_is_in_progress(self, task: Task) -> bool:
+        """Whether this remark belongs to a session, confirmation or
+        clarification this Manager has open.
+
+        An active guided activity takes every remark - each one is an answer
+        to its current question, or a request to stop. A pending confirmation
+        takes only a clear yes or no, and a pending clarification only a reply
+        naming one of its candidates: the same tests their resolver applies
+        (``guided_interaction``). Phase 13 readiness (2026-12-15): both used to
+        take every remark, so a request that answered neither - "what is 2 plus
+        2?" while a send waited for its yes - went to ordinary conversation and
+        never reached its own capability; in Half Brain every request was
+        refused until the person answered. Either stays pending until answered,
+        exactly as before."""
+        from src.manager.guided_interaction import answers_confirmation
+
+        sessions = self._activity_sessions
+        if sessions.activity(self.name) is not None:
+            return True
+        if sessions.pending_confirmation(self.name) is not None and answers_confirmation(task.description):
+            return True
+        clarification = sessions.pending_clarification(self.name)
+        return clarification is not None and clarification.select_candidate(task.description) is not None
 
     def _a_capability_claims(self, task: Task, *, self_contained_only: bool) -> bool:
         """Whether any registered capability's own ``claims`` recognises
@@ -836,11 +858,7 @@ class ManagerSkills(BaseAgent):
         # every remark goes there, unconditionally, exactly the same
         # "this settles it outright" priority `addressed` and `claims`
         # already have one level up in `ManagerAgent.decide`.
-        if (
-            self._activity_sessions.pending_clarification(self.name) is not None
-            or self._activity_sessions.activity(self.name) is not None
-            or self._activity_sessions.pending_confirmation(self.name) is not None
-        ):
+        if self._answers_what_is_in_progress(task):
             capability = OPEN_CONVERSATION
         elif self._names_equipped_connection(task.description):
             # A declared website or service named in the request is reached

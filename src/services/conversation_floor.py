@@ -190,3 +190,27 @@ def asks_for_explanation(text: str, names: Sequence[str] = ()) -> bool:
     if _EXPLANATORY_OPENER.match(working) is None:
         return False
     return _POINTS_AT_OWN_MATERIAL.search(working) is None
+
+
+# Phase 13 readiness (2026-12-15): asked of a specialist, "remember that I
+# prefer short emails" is a request about memory, not domain work - but it
+# names the domain ("emails"), so the email specialist fetched and listed the
+# inbox instead. Grammar only, shared, so a specialist nobody has written yet
+# inherits it: an opening "remember"/"forget", a question about what is
+# remembered, or a statement the memory layer itself recognises.
+_MEMORY_REQUEST = re.compile(
+    r"^\s*(?:please\s+)?(?:remember|forget)\b|\bwhat\s+do\s+you\s+(?:remember|know)\s+about\s+me\b",
+    re.IGNORECASE,
+)
+
+
+def asks_about_memory(text: str) -> bool:
+    """Whether ``text`` asks to remember, recall or forget something - memory
+    work, whatever domain words it also contains."""
+    text = str(text or "")
+    if _MEMORY_REQUEST.search(text):
+        return True
+    from src.services.memory.personal_context import personal_context_intent
+    from src.services.memory.session import retention_requests
+
+    return bool(retention_requests([text]) or personal_context_intent(text))

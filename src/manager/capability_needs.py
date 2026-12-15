@@ -148,6 +148,9 @@ class SystemFacts:
 
     permits: Callable[[str], bool]
     mode: str = "HALF BRAIN"
+    # Why the mode is what it is - the cognition assessment's own words
+    # (src/manager/cognition.py), "" when no assessment was possible.
+    mode_reason: str = ""
     has_model: bool = False
     enabled: "frozenset[str]" = frozenset()
     # None: engines unknown here (a Manager built by hand) - said, never guessed.

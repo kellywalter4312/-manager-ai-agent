@@ -44,6 +44,14 @@ STOPWORDS: frozenset[str] = frozenset(
         "the", "their", "them", "then", "there", "these", "they", "this",
         "to", "up", "us", "was", "we", "were", "what", "when", "which", "who",
         "will", "with", "would", "you", "your",
+        # Phase 13 readiness (2026-12-15): what ``tokenize`` leaves of an
+        # apostrophe. "what's" becomes "what" + "s" and "sister's" becomes
+        # "sister" + "s", so the fragment counted as a word two texts share -
+        # "what's the weather in London?" was answered by quoting a stored
+        # fact about a sister in Lisbon. Never content, so never evidence.
+        "s", "t", "d", "ll", "m", "re", "ve",
+        "don", "doesn", "didn", "isn", "aren", "wasn", "weren", "hasn", "haven",
+        "hadn", "couldn", "shouldn", "wouldn", "mustn", "needn", "shan",
     }
 )
 

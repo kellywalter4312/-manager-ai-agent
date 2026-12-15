@@ -27,7 +27,7 @@ from src.agents.memory_policy import SpecialistMemoryCategory
 from src.agents.tools.toolset import ToolSet
 from src.agents.email.analyzers import Analyzer, JobOpportunityAnalyzer
 from src.core.contracts import FINDINGS_KEY, AgentSpec, Task, TaskResult, tokenize
-from src.services.conversation_floor import asks_for_explanation
+from src.services.conversation_floor import asks_about_memory, asks_for_explanation
 from src.services.email.mailbox import Mailbox, MailboxError, Outbox
 from src.providers.celebration import CelebrationProvider
 from src.providers.default_celebration_provider import DefaultCelebrationProvider
@@ -383,6 +383,7 @@ class EmailAgent(CognitiveAgent):
         if tokens and (
             not (tokens & self.spec.capabilities)
             or asks_for_explanation(task.description, (self._name,))
+            or asks_about_memory(task.description)
         ):
             return self.general_conversation(task)
 

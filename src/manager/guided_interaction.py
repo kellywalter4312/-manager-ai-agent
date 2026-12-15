@@ -95,6 +95,23 @@ def _says(reply: str, words: Sequence[str]) -> bool:
     return any(re.search(rf"(?<![\w']){re.escape(word)}(?![\w'])", reply) for word in words)
 
 
+def answers_confirmation(text: str) -> bool:
+    """Whether ``text`` is a clear yes or a clear no to a pending confirmation -
+    exactly the test ``_try_resolve_confirmation`` applies, with no side effect.
+
+    Phase 13 readiness (2026-12-15): routing asks this before handing a remark
+    to the resolver. Every remark used to go there while a confirmation was
+    pending, and a remark that was neither yes nor no - "what is 2 plus 2?",
+    "translate good morning into Spanish" - then fell into ordinary
+    conversation instead of reaching the capability that does that work, so
+    in Half Brain every request was refused until the person answered. A
+    remark that does not answer leaves the confirmation pending, as before."""
+    reply = " ".join(str(text or "").split()).strip().lower().replace("\u2019", "'")
+    if not reply:
+        return False
+    return _says(reply, _CANCEL_WORDS) or (not reply.endswith("?") and _says(reply, _CONFIRM_WORDS))
+
+
 def _try_resolve_confirmation(
     request, pending: PendingConfirmation, sessions: ActivitySessions, agent_key: str
 ) -> "TaskResult | None":
