@@ -1008,6 +1008,25 @@ def rebind_backends(
     return replacement
 
 
+def _person_profile_loader(settings: Settings):
+    """Phase 13: each person's own profile - their own USER.md under the people
+    directory - loaded when they act; the installation owner's stays USER.md,
+    read as it always was. A missing or empty one is no profile, never the
+    owner's."""
+    from src.services.people.registry import PeopleRegistry
+    from src.services.profile.loader import ProfileError, load_profile
+
+    registry = PeopleRegistry(settings.people_path, owner_profile_path=settings.profile_path)
+
+    def profile_for(person_id: str) -> "UserProfile | None":
+        try:
+            return load_profile(registry.profile_path(person_id))
+        except ProfileError:
+            return None
+
+    return profile_for
+
+
 def build_manager(
     runtime: Runtime,
     *,
@@ -1107,7 +1126,8 @@ def build_manager(
     # conversation is written) and the per-run USER.md profile. Handed to
     # Alfred and granted, read-only, to every specialist below - never a
     # second store and never a copy.
-    user_knowledge = UserKnowledge(base_profile=profile, recall=memory_recall)
+    user_knowledge = UserKnowledge(base_profile=profile, recall=memory_recall,
+                                   profile_for=_person_profile_loader(runtime.settings))
 
     # Built as a local rather than inline, so its governed write path
     # (``retain``) can be bound once the ManagerAgent that owns the real

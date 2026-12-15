@@ -48,9 +48,10 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from src.services.audit.action_log import record_owner_state_write, unchanged_on_disk
+from src.services.people.person import OWNER
 
 SCHEMA_VERSION = 1
 
@@ -75,6 +76,30 @@ PUBLIC_ROUTES: "tuple[tuple[str, str], ...]" = (
     ("POST", "/session"),
     ("POST", "/session/end"),
 )
+
+# Phase 13: what a person other than the installation's owner may reach in this
+# milestone - the page, talking, hearing a reply and translating text. Their
+# memories, profile and room are their own (person-scoped); everything else the
+# page offers - administrative commands, the owner's status and action log,
+# artifacts, projects, live views, anchors, recordings, uploads - belongs to
+# resources that do not have person-level ownership yet, so it is the owner's
+# alone until it does (least privilege; ledger P13-M1).
+# Exact routes - never the prefix rule ``_route_matches`` applies to a path
+# ending in "/", which would make the page root "/" admit every GET.
+MEMBER_ROUTES: "frozenset[tuple[str, str]]" = frozenset({
+    ("GET", "/"),
+    ("GET", "/snapshot.json"),
+    ("POST", "/message"),
+    ("POST", "/speech"),
+    ("POST", "/translate/text"),
+})
+# The page's own static assets, by prefix.
+MEMBER_PREFIXES: "tuple[tuple[str, str], ...]" = (("GET", "/vendor/"),)
+
+
+def _member_may(method: str, path: str) -> bool:
+    return (method, path) in MEMBER_ROUTES or any(
+        method == m and path.startswith(prefix) for m, prefix in MEMBER_PREFIXES)
 
 # What a device token can be scoped to, as (method, path or path prefix
 # ending in "/"). Open: a new kind of device joins by naming the scopes it
@@ -132,6 +157,9 @@ class AccessStore:
         if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
             raise AccessError(f"{self._path} is not an access record this version can read")
         data.setdefault("devices", [])
+        # Phase 13: "people" (other people's sign-in codes, keyed by person id,
+        # each only a salted hash) is added only when one is first issued, so an
+        # owner-only access record keeps exactly its old shape.
         return data
 
     def _save(self, data: dict) -> None:
@@ -162,6 +190,50 @@ class AccessStore:
             self._save(data)
         return code
 
+    # -- people other than the owner (Phase 13) ----------------------------------
+
+    def issue_person_code(self, person_id: str) -> str:
+        """A sign-in code for one person, returned once and stored only as its
+        hash. Any earlier code of theirs stops working. The owner's code is
+        ``issue_owner_code``'s, as it always was."""
+        if person_id == OWNER:
+            return self.issue_owner_code()
+        code = _new_code()
+        salt = secrets.token_bytes(16)
+        with self._lock:
+            data = self._load()
+            data.setdefault("people", {})[person_id] = {"salt": salt.hex(), "hash": _hash_code(code, salt),
+                                                        "issued_at": _now_iso()}
+            self._save(data)
+        return code
+
+    def people_with_codes(self) -> "frozenset[str]":
+        """Which people (other than the owner) hold a working code - ids only."""
+        with self._lock:
+            return frozenset(self._load().get("people", {}))
+
+    def revoke_person_code(self, person_id: str) -> bool:
+        with self._lock:
+            data = self._load()
+            if data.get("people", {}).pop(person_id, None) is None:
+                return False
+            self._save(data)
+        return True
+
+    def person_for_code(self, code: object) -> "str | None":
+        """Whose code this is - the owner's, another person's - or None."""
+        if not normalise_code(code):
+            return None
+        if self.check_owner_code(code):
+            return OWNER
+        with self._lock:
+            people = dict(self._load().get("people", {}))
+        for person_id, entry in people.items():
+            given = _hash_code(str(code), bytes.fromhex(entry.get("salt", "")))
+            if hmac.compare_digest(given, entry.get("hash", "")):
+                return person_id
+        return None
+
     def check_owner_code(self, code: object) -> bool:
         with self._lock:
             owner = self._load().get("owner")
@@ -173,7 +245,7 @@ class AccessStore:
 
     # -- device tokens ----------------------------------------------------
 
-    def issue_device(self, name: str, scopes: Iterable[str]) -> str:
+    def issue_device(self, name: str, scopes: Iterable[str], person: str = OWNER) -> str:
         """A bearer token for a device, returned once and stored only as its
         hash. Each scope must be one ``DEVICE_SCOPES`` names."""
         name = " ".join(str(name or "").split())
@@ -190,8 +262,12 @@ class AccessStore:
             data = self._load()
             if any(d["name"] == name and not d.get("revoked_at") for d in data["devices"]):
                 raise AccessError(f"a device called '{name}' already has a token - revoke it first")
-            data["devices"].append({"name": name, "token_sha256": _sha256(token), "scopes": list(wanted),
-                                    "issued_at": _now_iso(), "revoked_at": None})
+            device = {"name": name, "token_sha256": _sha256(token), "scopes": list(wanted),
+                      "issued_at": _now_iso(), "revoked_at": None}
+            if person != OWNER:
+                # Phase 13: whose device this is - absent for the owner's, as before.
+                device["person"] = person
+            data["devices"].append(device)
             self._save(data)
         return token
 
@@ -212,7 +288,8 @@ class AccessStore:
         """Every device ever issued a token - name, scopes, when - never a
         token or its hash."""
         with self._lock:
-            return [{k: d.get(k) for k in ("name", "scopes", "issued_at", "revoked_at")}
+            return [{**{k: d.get(k) for k in ("name", "scopes", "issued_at", "revoked_at")},
+                     "person": d.get("person") or OWNER}
                     for d in self._load()["devices"]]
 
     def device_for(self, token: str) -> "dict | None":
@@ -220,7 +297,8 @@ class AccessStore:
         with self._lock:
             for device in self._load()["devices"]:
                 if not device.get("revoked_at") and hmac.compare_digest(device["token_sha256"], digest):
-                    return {"name": device["name"], "scopes": tuple(device["scopes"])}
+                    return {"name": device["name"], "scopes": tuple(device["scopes"]),
+                            "person": device.get("person") or OWNER}
         return None
 
 
@@ -230,6 +308,9 @@ class DoorSession:
     csrf: str
     created: float
     last_seen: float
+    # Phase 13: whose session this is, and the role they signed in with.
+    person: str = OWNER
+    role: str = OWNER
 
 
 class SessionBook:
@@ -244,9 +325,9 @@ class SessionBook:
         self._sessions: "dict[str, DoorSession]" = {}
         self._lock = threading.Lock()
 
-    def open(self) -> DoorSession:
+    def open(self, person: str = OWNER, role: str = OWNER) -> DoorSession:
         now = self._clock()
-        session = DoorSession(secrets.token_urlsafe(32), secrets.token_urlsafe(32), now, now)
+        session = DoorSession(secrets.token_urlsafe(32), secrets.token_urlsafe(32), now, now, person, role)
         with self._lock:
             self._sessions[session.session_id] = session
         return session
@@ -310,10 +391,14 @@ class LoginThrottle:
 
 @dataclass(frozen=True)
 class Principal:
-    kind: str                      # "owner" or "device"
+    kind: str                      # "owner", "person" (anyone else signed in) or "device"
     name: str
     scopes: "frozenset[str]" = frozenset()
     session: "DoorSession | None" = None
+    # Phase 13: the person this request runs for, and their role. The served
+    # door sets the acting person from this for the whole request.
+    person: str = OWNER
+    role: str = OWNER
 
 
 @dataclass(frozen=True)
@@ -361,6 +446,19 @@ class DoorGate:
     secure: bool = False
     sessions: SessionBook = field(default_factory=SessionBook)
     throttle: LoginThrottle = field(default_factory=LoginThrottle)
+    # Phase 13: who exists and in what role (src/services/people/registry.py).
+    # None - a gate built before people were modelled - admits the owner only.
+    people: Any = None
+
+    def _role_of(self, person: str) -> "str | None":
+        """The role of an active person, or None (unknown, revoked, or no
+        registry to say)."""
+        if person == OWNER:
+            return OWNER
+        if self.people is None:
+            return None
+        found = self.people.active(person)
+        return found.role if found is not None else None
 
     @property
     def scheme(self) -> str:
@@ -401,17 +499,24 @@ class DoorGate:
             device = self.store.device_for(token.strip())
             if device is None:
                 return Verdict(False, 401, "that device token is not valid (unknown or revoked)")
+            device_role = self._role_of(device["person"])
+            if device_role is None:
+                return Verdict(False, 401, "that device's person is no longer here")
             scopes = frozenset(device["scopes"])
             permitted = [route for scope in scopes for route in DEVICE_SCOPES.get(scope, ())]
             if not _route_matches(method, path_only, permitted):
                 return Verdict(False, 403, f"device '{device['name']}' is not authorised for {method} {path_only}")
-            return Verdict(True, principal=Principal("device", device["name"], scopes))
+            return Verdict(True, principal=Principal("device", device["name"], scopes,
+                                                     person=device["person"], role=device_role))
 
         principal = self._session_principal(headers)
         if principal is None:
             if method == "GET" and path_only == "/":
                 return Verdict(False, 303, "sign in first", redirect="/login")
             return Verdict(False, 401, "sign in first")
+
+        if principal.role != OWNER and not _member_may(method, path_only):
+            return Verdict(False, 403, f"{method} {path_only} is not open to a {principal.role} yet")
 
         if method == "POST":
             # Every browser sends Origin on a POST; a cookie-authenticated
@@ -427,19 +532,31 @@ class DoorGate:
         session = self.sessions.get(cookie_value(headers, SESSION_COOKIE))
         if session is None:
             return None
-        return Principal("owner", "owner", frozenset(DEVICE_SCOPES), session)
+        if session.person == OWNER:
+            return Principal("owner", "owner", frozenset(DEVICE_SCOPES), session)
+        role = self._role_of(session.person)
+        if role is None:
+            # Revoked (or gone) since signing in: signed out from here on.
+            self.sessions.close(session.session_id)
+            return None
+        return Principal("person", session.person, frozenset(), session, person=session.person, role=role)
 
     # -- signing in and out -------------------------------------------------
 
     def sign_in(self, code: object, client: str) -> "tuple[Verdict, DoorSession | None]":
         if self.throttle.blocked(client):
             return Verdict(False, 429, "too many wrong codes - wait a few minutes and try again"), None
-        if not self.store.check_owner_code(code):
+        person = self.store.person_for_code(code)
+        role = self._role_of(person) if person is not None else None
+        if role is None:
+            # Unknown, revoked, or a code with nobody behind it - one answer for all.
             self.throttle.failed(client)
             return Verdict(False, 401, "that access code is not right"), None
         self.throttle.succeeded(client)
-        session = self.sessions.open()
-        return Verdict(True, principal=Principal("owner", "owner", frozenset(DEVICE_SCOPES), session)), session
+        session = self.sessions.open(person, role)
+        if person == OWNER:
+            return Verdict(True, principal=Principal("owner", "owner", frozenset(DEVICE_SCOPES), session)), session
+        return Verdict(True, principal=Principal("person", person, frozenset(), session, person=person, role=role)), session
 
     def sign_out(self, headers: Mapping[str, str]) -> None:
         self.sessions.close(cookie_value(headers, SESSION_COOKIE))

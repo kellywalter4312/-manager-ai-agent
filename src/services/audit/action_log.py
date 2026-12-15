@@ -135,6 +135,10 @@ class ActionLogEntry:
     actor: str
     capability: str
     succeeded: bool
+    # Phase 13: whose request this was, when it was not the installation
+    # owner's - empty, and absent from the file, for the owner (every row ever
+    # written before people were modelled, and every owner row since).
+    person: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -142,6 +146,7 @@ class ActionLogEntry:
             "actor": self.actor,
             "capability": self.capability,
             "succeeded": self.succeeded,
+            **({"person": self.person} if self.person else {}),
         }
 
     @classmethod
@@ -151,11 +156,13 @@ class ActionLogEntry:
             actor=payload.get("actor", ""),
             capability=payload.get("capability", ""),
             succeeded=bool(payload.get("succeeded", False)),
+            person=str(payload.get("person", "") or ""),
         )
 
     def describe(self) -> str:
         verdict = "ok" if self.succeeded else "failed"
-        return f"{self.timestamp}  {self.actor:<12} {self.capability:<24} {verdict}"
+        whose = f"  for {self.person}" if self.person else ""
+        return f"{self.timestamp}  {self.actor:<12} {self.capability:<24} {verdict}{whose}"
 
 
 def load_action_log(path: "Path | str | None" = None) -> tuple[ActionLogEntry, ...]:
@@ -195,6 +202,17 @@ def record_action(
     """
     # P11X-05: read when called, so a location bound from Settings is the one used.
     path = DEFAULT_ACTION_LOG_PATH if path is None else path
+    # Phase 13: the row says whose request it was whenever that was not the
+    # installation owner's.
+    if not entry.person:
+        from src.services.people.acting import acting_person
+        from src.services.people.person import OWNER
+
+        person = acting_person()
+        if person != OWNER:
+            from dataclasses import replace
+
+            entry = replace(entry, person=person)
     scope = _COLLECTING.get()
     if scope is not None and entry.succeeded and not entry.capability.startswith(OWNER_STATE_PREFIX):
         # A door recorded this action itself: the owner-state writes made

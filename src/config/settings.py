@@ -364,6 +364,12 @@ class Settings:
     # issued for it (only their hashes). A Settings path, like ecosystem_dir,
     # so a harness or a test isolates it by setting one field.
     access_path: str = "data/access/door.json"
+    # Phase 13 (multi-user and identity): who this installation serves beyond
+    # its owner - the people added, never their codes (those are hashes in the
+    # access record above). Each person's own files live beside it, under
+    # <dir>/<person id>/. Absent until someone is added: a single-owner
+    # installation never writes it.
+    people_path: str = "data/people/people.json"
     # P11X-05 (closed 2026-12-14): the owner-state locations that used to be
     # module-level defaults only. The defaults are exactly the paths every
     # installation already writes to, so existing persistence is found where

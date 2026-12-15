@@ -95,7 +95,10 @@ def build_memory(settings: Settings, owner: str) -> Memory:
 
     memory = builder(settings, cleaned)
     logger.info("memory ready for '%s': %s (%s)", cleaned, settings.memory, type(memory).__name__)
-    return memory
+    # Phase 13: one store per agent, seen per person - see person_scope.py.
+    from src.services.memory.person_scope import PersonScopedMemory
+
+    return PersonScopedMemory(memory)
 
 
 def adopt_legacy_manager_memory(settings: Settings, declared_name: str) -> bool:

@@ -730,8 +730,13 @@ class ManagerSkills(BaseAgent):
         Deliberately not merged into ``user``: what someone can do and when
         they are around are different facts, arrive from different documents,
         and change for different reasons.
+
+        Phase 13: the schedule document is the installation owner's; anyone
+        else acting gets an unconfigured week, never the owner's.
         """
-        return self._schedule
+        from src.services.people.acting import is_owner_acting
+
+        return self._schedule if is_owner_acting() else UserSchedule()
 
     @property
     def user(self) -> UserProfile | None:
@@ -909,7 +914,7 @@ class ManagerSkills(BaseAgent):
                 # Computed once per execution, before any handler runs, so two
                 # handlers cannot disagree about what this task named.
                 recognition=self.recognise(task),
-                schedule=self._schedule,
+                schedule=self.schedule,
                 tools=self._tools,
                 converse=self._converse,
                 analyze_image=self._analyze_image,

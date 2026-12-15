@@ -743,7 +743,12 @@ class TestTheServerHoldsNoSystemOfItsOwn:
             if isinstance(node, ast.ClassDef) and node.name == "LiveSystem"
         )
         fields = [n.target.id for n in cls.body if isinstance(n, ast.AnnAssign)]
-        assert fields == ["runtime", "manager", "channel", "conversation", "centre", "lock"]
+        # Phase 13: one room per person ("rooms", opened lazily, the owner's
+        # being "conversation") - still one runtime, one Manager, one centre.
+        assert fields == ["runtime", "manager", "channel", "conversation", "centre", "lock", "rooms", "rooms_lock"]
+        room = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "room")
+        built = [c for c in ast.walk(room) if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "build_conversation"]
+        assert built and all(ast.unparse(c.args[0]) == "self.manager" for c in built)   # a room, never a second system
 
     def test_route_message_is_guarded_by_a_lock(self):
         tree = ast.parse(SERVE_UI.read_text(encoding="utf-8"))

@@ -6,7 +6,19 @@ chronological, and the full requirement record is in `REQUIREMENT_LEDGER.md`.
 Where they and this file disagree about the present, this file was written
 last and from evidence re-checked on 2026-10-02.
 
-## 2026-12-15 - Phase 13 readiness (branch `phase13-readiness`, read this first)
+## 2026-12-15 - Phase 13, first milestone (branch `phase13-person`, read this first)
+
+The readiness repairs are merged and pushed (`main` = `origin/main` =
+`614a785`). On the local branch `phase13-person` - not pushed or merged - a
+person is now a principal: the installation's owner is the first person and
+owns everything that existed; the owner can add members (`people add`), each
+signing in with their own code; whoever is signed in is the acting person for
+everything their request reaches, so their memories, profile, room and saved
+sessions are their own and a delegated specialist reaches only theirs. Members
+cannot administer the installation or reach resources that have no owning
+person yet (next milestone). Ledger P13-M1.
+
+## 2026-12-15 - Phase 13 readiness (branch `phase13-readiness`)
 
 An audit driven through the real served page found and repaired seven Half
 Brain defects in the foundations Phase 13 builds on (ledger P13R): a pending
