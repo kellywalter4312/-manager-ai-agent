@@ -1299,6 +1299,8 @@ _ROSTER_QUESTION = re.compile(
     r"|\b(?:list|show|name)\s+(?:me\s+)?(?:all\s+(?:of\s+)?)?(?:the|your|all|every)\s+(?:other\s+)?(?:agents?|specialists?)\b"
     r"|\bhow\s+many\s+(?:agents|specialists)\b"
     r"|\bwho(?:'s|\s+is|\s+are)\s+(?:on|in)\s+your\s+team\b"
+    # Phase 13 readiness (2026-12-15): "who are your agents?" went unanswered.
+    r"|\bwho\s+(?:are|is)\s+(?:all\s+)?your\s+(?:other\s+)?(?:agents|specialists|team(?:\s+members)?)\b"
     r"|\bwho\s+(?:works\s+with\s+you|do\s+you\s+work\s+with)\b"
     # "What can you do?" asks after capabilities, and this capability is the
     # one that reports them (with the team, which the question's answer needs
@@ -1429,6 +1431,8 @@ def describe_self(request: CapabilityRequest) -> TaskResult:
     nothing falls through to the same honest answer as before rather than
     being padded out.
     """
+    if operating_mode_question(request.task.description):
+        return _describe_operating_mode(request)
     text = self_introduction(request.identity, request.own_capabilities)
     if text is None:
         return TaskResult.success(
@@ -1437,6 +1441,58 @@ def describe_self(request: CapabilityRequest) -> TaskResult:
             f"I am {request.own_name}. My identity document declares nothing further.",
         )
     return TaskResult.success(request.task, request.own_name, text)
+
+
+# Phase 13 readiness (2026-12-15): "what mode are you running in?" was refused
+# as open conversation, and "are you using a language model right now?" went to
+# live information on "right now" and failed. Which cognition the agent is
+# running on is a fact about itself, answered from its own assessment. Shape
+# only, second person, and short: "are you using the model I uploaded?" names
+# no kind of reasoning and is not this question.
+_OPERATING_MODE_QUESTION = re.compile(
+    r"\b(?:what|which)\s+(?:brain\s+|operating\s+)?mode\s+(?:are|is)\s+you\b"
+    r"|\b(?:what|which)\s+(?:brain|mode|model|language\s+model|llm)\s+(?:are\s+you|do\s+you)\s+"
+    r"(?:using|running|use|run|on|in)\b"
+    r"|\bare\s+you\s+(?:using|running|on|in)\s+(?:a\s+|an\s+|the\s+|your\s+)?"
+    r"(?:(?:language|ai|local)\s+model|llm|half\s+brain|full\s+brain)\b"
+    r"|\bdo\s+you\s+(?:have|use)\s+(?:a\s+|an\s+)?(?:(?:language|ai|local)\s+model|llm)\b",
+    re.IGNORECASE,
+)
+
+
+def operating_mode_question(text: str) -> bool:
+    """Whether ``text`` asks which cognition this agent is running on."""
+    text = str(text or "")
+    return len(text) <= 120 and bool(_OPERATING_MODE_QUESTION.search(text))
+
+
+def _describe_operating_mode(request: CapabilityRequest) -> TaskResult:
+    """The agent's own operating mode and why - read from the facts "what can
+    you do?" reads (``capability_facts``), so the two never disagree; nothing
+    is claimed that the cognition assessment did not establish."""
+    facts = None
+    if request.capability_facts is not None:
+        try:
+            facts = request.capability_facts()
+        except Exception:  # noqa: BLE001 - unreadable facts are said, never guessed
+            facts = None
+    if facts is None:
+        return TaskResult.success(
+            request.task, request.own_name,
+            "I can't read my own operating mode from here, so I won't guess it.",
+            payload={"handled_by": "about_self"},
+        )
+    mode, reason = facts.mode, str(getattr(facts, "mode_reason", "") or "")
+    if mode == "HALF BRAIN":
+        tail = ("No language model answers for me, so I work deterministically: everything 'what can you do?' "
+                "lists as ready works without one, and when something needs reasoning I say so rather than guess.")
+    elif mode == "LOCAL MODEL":
+        tail = "A small model on this machine reasons for me - slower, and knowing less, than a vendor model."
+    else:
+        tail = "A vendor model reasons for me."
+    text = f"I'm running in {mode}" + (f" - {reason}" if reason else "") + f". {tail}"
+    return TaskResult.success(request.task, request.own_name, text,
+                              payload={"handled_by": "about_self", "brain_mode": mode})
 
 
 def asks_who_you_are(task: Task, participants: Sequence[str] = ()) -> bool:
@@ -1459,6 +1515,8 @@ def asks_who_you_are(task: Task, participants: Sequence[str] = ()) -> bool:
     what is being watched, which the watches and conditions answer
     (P11W-N4, 2026-12-14).
     """
+    if operating_mode_question(task.description):
+        return True
     if not identity_question(task.description) or roster_intent(task):
         return False
     from src.manager.ecosystem_capabilities import _monitoring_ask
@@ -2018,6 +2076,30 @@ GENERAL_ASSISTANCE = ManagerCapability(
 # that can be honest about genuinely unpredictable input.
 
 
+def _conversation_recap(request: CapabilityRequest, why: str) -> "TaskResult | None":
+    """With nothing to reason with, a question about the conversation itself
+    ("what did we talk about earlier?") is answered by quoting its most recent
+    lines word for word - retrieval, never a summary. None for any other
+    remark, or when no conversation reaches this request. Phase 13 readiness
+    (2026-12-15): Half Brain refused this although the lines were in hand."""
+    if not _marker_present(request.task.description, CONVERSATION_CONTINUITY_MARKERS):
+        return None
+    if request.history is None:
+        return None
+    asked = " ".join(str(request.task.description or "").split())
+    lines = [str(line) for line in request.history() if str(line).strip()]
+    lines = [line for line in lines if " ".join(line.split(": ", 1)[-1].split()) != asked]
+    if not lines:
+        return None
+    shown = "\n".join(f"  - {line if len(line) <= 200 else line[:200] + '...'}" for line in lines[-8:])
+    return TaskResult.success(
+        request.task, request.own_name,
+        "I can't summarise without a language model, but here is what was said most recently, word for word "
+        f"({why}):\n{shown}",
+        payload={"handled_by": "open_conversation", "reasoning": "none - quoted verbatim"},
+    )
+
+
 def _recent_conversation_notes(request: CapabilityRequest) -> tuple[str, ...]:
     """Recent conversation lines, as inert evidence for a Brain that
     already accepts notes - never a second conversation history, and
@@ -2061,6 +2143,9 @@ def open_conversation(request: CapabilityRequest) -> TaskResult:
         assisted = _assisted_answer(request)
         if assisted is not None:
             return assisted
+        recap = _conversation_recap(request, "no language model is configured for me right now")
+        if recap is not None:
+            return recap
         return TaskResult.failure(
             request.task,
             request.own_name,
@@ -2115,6 +2200,9 @@ def open_conversation(request: CapabilityRequest) -> TaskResult:
         )
         if quoted is not None:
             return quoted
+        recap = _conversation_recap(request, f"no language model could answer ({decision.reason})")
+        if recap is not None:
+            return recap
         return TaskResult.failure(
             request.task,
             request.own_name,
@@ -2457,6 +2545,13 @@ def recall_memory(request: CapabilityRequest) -> TaskResult:
         )
 
     topic = _after_marker(request.task.description, RECALL_MARKERS)
+    # Phase 13 readiness (2026-12-15): "what do you remember?" names no subject,
+    # so it asks for what is remembered - it used to search for nothing and
+    # answer "nothing remembered" over a store that held notes. Read as "about
+    # me" (what the person told), and failing that, this agent's latest notes.
+    bare = not distinctive_terms(topic)
+    if bare:
+        topic = "me"
 
     # Pre-Stage-9 Campaign 1: what the user taught about themselves lives in
     # one canonical, topic-keyed store, where a newer statement supersedes an
@@ -2475,7 +2570,9 @@ def recall_memory(request: CapabilityRequest) -> TaskResult:
     # Phase 11 closure: the raw topic matched any record sharing "the" - "what
     # do you remember about the boiler?" answered with a note about a kiln.
     query = distinctive_terms(topic)
-    records = _direct_recall(request, query, limit=5) if query else ()
+    records = _direct_recall(request, query, limit=5) if query and not bare else ()
+    if bare and not records:
+        records = tuple(_direct_recall(request, limit=5) or ())
     if not records:
         return TaskResult.success(
             request.task, request.own_name,
@@ -9109,6 +9206,9 @@ CONVERSATION_CONTINUITY_MARKERS: tuple[str, ...] = (
     "what were we talking about", "what were we discussing",
     "what was i saying", "what was i talking about",
     "where were we", "what were we saying",
+    # Phase 13 readiness (2026-12-15): the same question, asked as people ask it.
+    "what did we talk about", "what have we talked about", "what did we discuss",
+    "what have we discussed", "what did i ask you", "what was i asking",
 )
 
 

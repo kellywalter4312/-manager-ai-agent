@@ -13778,3 +13778,30 @@ by the approved ledger operations, every backup verifies, and `origin/main` is
 `ac9d963`. Runtime verification is not production verification: no Phase 11
 requirement is production verified, which is Phase 15's work. Next, in order:
 Phase 13, 14, 15, and Phase 12 last.
+
+
+---
+
+## 59. Phase 13 readiness (2026-12-15, branch `phase13-readiness`)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P13R.)*
+
+The system was driven, not read: the served page and the terminal Control
+Center in isolated copies, in Half Brain, with the real local model and in
+real Edge. Seven defects in the foundations Phase 13 builds on were repaired,
+each general rather than phrase-specific: an in-progress confirmation or
+clarification claims only the remark that answers it (the resolver's own
+test), so it can no longer trap every other request; what an apostrophe
+leaves of a word is never evidence that two texts share a word; the agent
+answers which cognition it runs on from its own assessment; and, in Half
+Brain, a question about the conversation is answered by quoting it, a
+specialist hands memory requests to its conversation path whatever domain
+words they contain, and recall with no subject lists what is remembered.
+
+The audit's larger result is the shape of Phase 13: there is no person in
+the code. The door knows an owner and devices; memory, profile, sessions and
+credentials each have one location; artifacts are owned by agents. Phase 13
+begins by making a person a principal carried with every turn, then
+partitions the personal stores by person - the existing installation being the
+first person, its files used in place - before roles, ownership and audit
+follow (ledger P13R, "Multi-user and identity readiness").

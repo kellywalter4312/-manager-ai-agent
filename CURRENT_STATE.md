@@ -6,7 +6,20 @@ chronological, and the full requirement record is in `REQUIREMENT_LEDGER.md`.
 Where they and this file disagree about the present, this file was written
 last and from evidence re-checked on 2026-10-02.
 
-## 2026-12-15 - `main` after merging `gm-mechanisms-wip` (read this first)
+## 2026-12-15 - Phase 13 readiness (branch `phase13-readiness`, read this first)
+
+An audit driven through the real served page found and repaired seven Half
+Brain defects in the foundations Phase 13 builds on (ledger P13R): a pending
+confirmation trapped every other request; an apostrophe's "s" let an unrelated
+stored fact be quoted as an answer; the agent could not state its operating
+mode; and "who are your agents?", "what did we talk about earlier?", a
+specialist's memory requests and "what do you remember?" all failed. Full
+suite on the branch: 9068 passed, 41 skipped, 0 failed. Eight further findings
+are recorded with their phases. The branch is not pushed or merged; `main`
+below is unchanged. Phase 13 is ready to begin with the person as a principal -
+there is no user identity in the code today.
+
+## 2026-12-15 - `main` after merging `gm-mechanisms-wip`
 
 On 2026-12-15, at the owner's instruction, branch `gm-mechanisms-wip` was
 merged into `main` (merge commits `07216a0` and `ba6570c`; the branch, at
