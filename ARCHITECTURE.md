@@ -13936,3 +13936,15 @@ raised for - never under conversation's wider allowance, never reusable.
 **Resource-checked tools.** A tool whose every operation passes through a
 resource that checks the acting person's own grant (a guarded connection)
 needs no grant of its own; the resource decides, operation by operation.
+
+**Correction (final review, 2026-12-15).** "A path is not a permission" above
+was stated before it was wholly true: the media tool's composition and
+video-generation seed still opened any image or narration a request named,
+and its source resolver asked the filesystem whether a named path existed
+before authorising it. Both now go through the same helper as every other
+named-path route, and a review of every file read a request can reach found
+seven such places, all behind it - recorded in the ledger (P13-M2, "Final
+review corrections"). It is an inspection, not a guarantee: a future route
+that reads a named path has to use the helper, and nothing enforces that yet.
+A supervised task's manual check, like its ticks, now runs as whoever started
+the task.

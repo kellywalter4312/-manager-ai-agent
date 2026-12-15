@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 from src.agents.tools.tool import Tool, ToolSpec
 from src.providers.media.image import ImageProvider
@@ -117,7 +118,7 @@ def find_media_path(content: str) -> str | None:
     return match.group(0) if match else None
 
 
-def _source_and_rest(content: str, pattern: "re.Pattern[str]") -> "tuple[Path | None, str]":
+def _source_and_rest(content: str, pattern: "re.Pattern[str]", artifacts: Any = None) -> "tuple[Path | None, str]":
     """The source file a request names, and the rest of the request with that
     path removed: an existing file on the request's own first line (how a
     capability passes a stored artifact, whose path may contain spaces),
@@ -125,20 +126,36 @@ def _source_and_rest(content: str, pattern: "re.Pattern[str]") -> "tuple[Path | 
 
     The rest is what time ranges are read from - never the path itself, whose
     own digits ("run-2079-4d6c") would otherwise read as a range. Found at
-    runtime, Pre-Stage-9 Campaign 3."""
+    runtime, Pre-Stage-9 Campaign 3.
+
+    Phase 13 M2 final review (R1): for anyone but the owner, the first line is
+    taken as the source only when it is an artifact they may read
+    (``artifacts``, the person-scoped store) - never by asking the filesystem
+    whether some other path exists, so how a request is read never depends on
+    what else is on the machine. Whatever is returned is still authorised by
+    the caller before it is opened."""
+    from src.services.artifacts.named_files import NamedFileRefused, authorise_named_file
+    from src.services.people.acting import is_owner_acting
+
     text = str(content or "")
     lines = text.splitlines()
     first_line = lines[0].strip() if lines else ""
-    if first_line and Path(first_line).is_file():
-        return Path(first_line), "\n".join(lines[1:])
+    if first_line and is_owner_acting():
+        if Path(first_line).is_file():
+            return Path(first_line), "\n".join(lines[1:])
+    elif first_line:
+        try:
+            return authorise_named_file(first_line, artifacts), "\n".join(lines[1:])
+        except NamedFileRefused:
+            pass    # not one of theirs: the first line is read as any other text
     found = pattern.findall(text)
     if not found:
         return None, text
     return Path(found[0]), text.replace(found[0], " ", 1)
 
 
-def _source_path(content: str, pattern: "re.Pattern[str]") -> "Path | None":
-    return _source_and_rest(content, pattern)[0]
+def _source_path(content: str, pattern: "re.Pattern[str]", artifacts: Any = None) -> "Path | None":
+    return _source_and_rest(content, pattern, artifacts)[0]
 
 
 def clip_ranges(content: str) -> "list[tuple[float, float]]":
@@ -371,6 +388,13 @@ class MediaProductionTool(Tool):
         """
         seed_paths = [Path(m) for m in _ASSET_PATH_PATTERN.findall(content) if m.lower().endswith(".png")]
         seed_image: bytes | None = None
+        if seed_paths:
+            # Phase 13 M2 final review (R1): a seed named by path is opened, for
+            # anyone but the owner, only as an artifact they may read - refused
+            # (one answer, whether or not the file exists) before anything is read.
+            from src.services.artifacts.named_files import authorise_named_file
+
+            seed_paths[0] = authorise_named_file(seed_paths[0], self._artifacts)
         if seed_paths and seed_paths[0].exists():
             seed_image = seed_paths[0].read_bytes()
 
@@ -409,7 +433,7 @@ class MediaProductionTool(Tool):
         a Tool only ever does the mechanical work it is precisely told to
         do (see this module's own docstring).
         """
-        source_path, rest = _source_and_rest(content, _VIDEO_PATH_PATTERN)
+        source_path, rest = _source_and_rest(content, _VIDEO_PATH_PATTERN, self._artifacts)
         if source_path is None:
             raise ValueError(
                 "clipping needs a real source video path in the request; none was found"
@@ -479,7 +503,7 @@ class MediaProductionTool(Tool):
         constructed with - ``NullTranscriptionProvider`` by default,
         which refuses honestly rather than inventing text.
         """
-        source_path = _source_path(content, _MEDIA_PATH_PATTERN)
+        source_path = _source_path(content, _MEDIA_PATH_PATTERN, self._artifacts)
         if source_path is None:
             raise ValueError(
                 "transcription needs a real source audio or video path in the request; none was found"
@@ -498,7 +522,13 @@ class MediaProductionTool(Tool):
         return transcript.as_timestamped_text()
 
     def _compose(self, content: str) -> str:
-        asset_paths = [Path(m) for m in dict.fromkeys(_ASSET_PATH_PATTERN.findall(content))]
+        # Phase 13 M2 final review (R1): every image and narration named by path
+        # is opened, for anyone but the owner, only as an artifact they may read -
+        # all of them authorised before any is examined or read.
+        from src.services.artifacts.named_files import authorise_named_file
+
+        asset_paths = [authorise_named_file(Path(m), self._artifacts)
+                       for m in dict.fromkeys(_ASSET_PATH_PATTERN.findall(content))]
         images = [p for p in asset_paths if p.suffix.lower() == ".png"]
         audios = [p for p in asset_paths if p.suffix.lower() == ".wav"]
         if not images or not audios:

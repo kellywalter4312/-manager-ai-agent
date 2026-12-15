@@ -554,3 +554,261 @@ class TestTheMembersPage:
         for agent in snapshot["agents"]:
             assert agent["tools"] == [] and agent["brain"]["mode"] and agent["brain"]["reason"] == ""
             assert agent["brain"]["provider"] in ("", None) and all(c["tool"] is None for c in agent["capabilities"])
+
+
+# =============================================================================
+# Final review (2026-12-15): the media tool's remaining routes, the supervision
+# tool's manual check, and the stream listeners
+# =============================================================================
+
+def _wav(seconds: float = 0.5) -> bytes:
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(8000)
+        handle.writeframes(b"\x00\x00" * int(8000 * seconds))
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """Every file opened from here on, as its one real location - the evidence
+    that a refused file's contents were never read."""
+    import builtins
+    import os
+
+    seen: list = []
+    original = io.open
+
+    def spy(file, *args, **kwargs):
+        if isinstance(file, (str, os.PathLike)):
+            seen.append(os.path.normcase(os.path.realpath(os.fspath(file))))
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", spy)
+    monkeypatch.setattr(builtins, "open", spy)
+    return seen
+
+
+def _real(path) -> str:
+    import os
+
+    return os.path.normcase(os.path.realpath(os.fspath(path)))
+
+
+def _media_call(system, authority, operation, content):
+    from src.services.authority import Scope
+
+    if not any(str(g.scope) == "tool:media_production" for g in authority.grants.for_person("ada")):
+        authority.grants.grant("ada", Scope("tool", "media_production"))
+    with _as("ada", authority):
+        return system.manager.own_skills.tools.invoke("media_production", {"operation": operation, "content": content})
+
+
+def _aliases(path):
+    import os
+
+    folder = path.parent
+    return (str(path).upper(), str(path).replace("\\", "/"),
+            str(folder / ".." / folder.name / path.name),
+            os.path.relpath(path, os.getcwd()))
+
+
+class TestTheMediaToolsRemainingRoutes:
+    def test_a_video_generation_seed_outside_her_artifacts_is_never_read(self, tmp_path, opened):
+        system, authority = _system(tmp_path)
+        outside = _outside(tmp_path)
+        _artifact, mine = _hers(system, authority, "seed.png", _png(), "image/png")
+        opened.clear()
+        refused = _media_call(system, authority, "generate_video", f"a short clip from {outside}")
+        assert not refused.ok and "NamedFileRefused" in refused.error and _real(outside) not in opened
+        for alias in _aliases(outside):
+            again = _media_call(system, authority, "generate_video", f"a clip from {alias}")
+            assert "NamedFileRefused" in again.error, alias
+        missing = _media_call(system, authority, "generate_video", f"a clip from {tmp_path / 'nothing-here.png'}")
+        assert missing.error == refused.error                                      # exists or not: one answer
+        assert _real(outside) not in opened
+        hers = _media_call(system, authority, "generate_video", f"a short clip from {mine}")
+        assert "NamedFileRefused" not in hers.error and _real(mine) in opened      # hers: read, then the engine
+        assert "video-generation provider" in hers.error
+
+    def test_composition_never_reads_an_outside_image_or_narration(self, tmp_path, opened):
+        system, authority = _system(tmp_path, media="local")                        # the real FFmpeg composer
+        assert type(system.runtime.media.composer).__name__ == "FFmpegVideoComposer"
+        outside_png = _outside(tmp_path)
+        outside_wav = _outside(tmp_path, "voicemail.wav", _wav())
+        _a, mine_png = _hers(system, authority, "scene.png", _png(), "image/png")
+        _b, mine_wav = _hers(system, authority, "narration.wav", _wav(), "audio/wav")
+        opened.clear()
+        for content in (f"{mine_png} {outside_wav}", f"{outside_png} {mine_wav}", f"{outside_png} {outside_wav}"):
+            refused = _media_call(system, authority, "compose", content)
+            assert not refused.ok and "NamedFileRefused" in refused.error, content
+        for alias in _aliases(outside_wav):
+            assert "NamedFileRefused" in _media_call(system, authority, "compose", f"{mine_png} {alias}").error, alias
+        assert _real(outside_png) not in opened and _real(outside_wav) not in opened   # never opened at all
+        made = _media_call(system, authority, "compose", f"{mine_png} {mine_wav}")
+        assert made.ok and "Video produced" in made.output, made.error            # her own: a real video
+        with _as("ada", authority):
+            videos = [a for a in system.runtime.artifacts.all() if a.type == "video"]
+        assert len(videos) == 1 and videos[0].person == "ada"
+        assert system.runtime.artifacts.get(videos[0].artifact_id) is None         # hers, not the owner's
+        owners = system.manager.own_skills.tools.invoke("media_production", {"operation": "compose",
+                                                                             "content": f"{outside_png} {outside_wav}"})
+        assert owners.ok, owners.error                                             # the owner's machine, as ever
+
+    def test_no_answer_tells_her_whether_a_private_file_exists(self, tmp_path):
+        system, authority = _system(tmp_path, media="local")
+        outside_png = _outside(tmp_path)
+        _outside(tmp_path, "voicemail.wav", _wav())
+        outside_mp4 = _outside(tmp_path, "family.mp4", b"\x00\x00\x00\x18ftypmp42")
+        for operation, existing, missing in (
+                ("compose", f"{outside_png} {outside_png.with_name('voicemail.wav')}",
+                 f"{tmp_path / 'no.png'} {tmp_path / 'no.wav'}"),
+                ("clip", f"{outside_mp4}\n0-1", f"{tmp_path / 'no.mp4'}\n0-1"),
+                ("transcribe", str(outside_mp4), str(tmp_path / "no.mp4"))):
+            first = _media_call(system, authority, operation, existing)
+            second = _media_call(system, authority, operation, missing)
+            assert first.error == second.error, (operation, first.error, second.error)
+        # a private file on the first line is read as any other text, never probed
+        secret = _outside(tmp_path, "notes.txt", b"private")
+        probed = _media_call(system, authority, "clip", f"{secret}\n0-1")
+        assert probed.error == _media_call(system, authority, "clip", f"{tmp_path / 'none.txt'}\n0-1").error
+
+
+class TestAManualCheckRunsAsTheTasksInitiator:
+    def test_owner_member_and_revocation(self, tmp_path, allow_loopback):
+        from src.agents.tools.supervision import SupervisionTool
+        from src.services.authority import Scope
+        from src.services.supervision.tasks import SupervisedTask, Supervisor
+
+        device, system, authority = _proofer(tmp_path)
+        try:
+            grant = authority.grants.grant("ada", Scope("connection", "proofer"), ("status", "set_temp"))
+            supervisor = Supervisor(system.ecosystem, system.runtime.connections)
+            hers = SupervisedTask(task_id="t-hers", title="Her dough", connection="proofer",
+                                  start={"operation": "set_temp", "params": {"target": "30"}},
+                                  status={"operation": "status"})
+            his = SupervisedTask(task_id="t-his", title="His dough", connection="proofer",
+                                 start={"operation": "set_temp", "params": {"target": "28"}},
+                                 status={"operation": "status"})
+            with _as("ada", authority):
+                assert supervisor.start(hers, by="Alfred")[1].ok
+            assert supervisor.start(his, by="Alfred")[1].ok
+            tool = SupervisionTool(system.ecosystem, system.runtime.connections, owner_agent="Alfred")
+
+            def check(task):
+                return tool.run(operation="check", content=json.dumps({"task": task}))
+
+            before = len(device.calls)
+            with _as("ada", authority):
+                check("t-hers")                                                  # her own: as her
+                with pytest.raises(PermissionError):
+                    check("t-his")                                               # not hers to touch
+            assert len(device.calls) == before + 1
+            check("t-hers")                                                      # the owner asks: still as her
+            assert len(device.calls) == before + 2
+            assert ("connection:proofer status [grant]", True) in _authority_rows(system)
+
+            authority.grants.revoke(grant.grant_id)
+            before = len(device.calls)
+            check("t-hers")                                                      # the owner asks, her grant ended
+            assert len(device.calls) == before                                   # never read on his authority
+            assert "revoked" in json.dumps(supervisor.tasks.get("t-hers").history)
+            check("t-his")                                                       # his own task: his, as ever
+            assert len(device.calls) == before + 1
+
+            authority.grants.grant("ada", Scope("connection", "proofer"), ("status",))
+            authority.people.revoke("ada")
+            before = len(device.calls)
+            check("t-hers")                                                      # a revoked person: nothing
+            assert len(device.calls) == before
+        finally:
+            device.close()
+
+
+class _Ticker:
+    """A synthetic streaming connection that records who each listening window ran as."""
+
+    def __new__(cls):
+        from datetime import datetime, timezone
+
+        from src.providers.availability import Availability, AvailabilityState
+        from src.providers.connection import (AuthorizationState, Connection, ConnectionResult, ConnectionStatus,
+                                              StreamItem, StreamResult)
+        from src.services.people.acting import acting_person
+
+        class Ticker(Connection):
+            def __init__(self):
+                self.windows = []
+
+            @property
+            def name(self):
+                return "ticker"
+
+            @property
+            def availability(self):
+                return Availability(state=AvailabilityState.AVAILABLE)
+
+            @property
+            def authorization(self):
+                return AuthorizationState.NOT_REQUIRED
+
+            @property
+            def supported_operations(self):
+                return ("read",)
+
+            def supports_streaming(self, operation):
+                return operation == "read"
+
+            def execute(self, operation, **params):
+                return ConnectionResult(operation=operation, status=ConnectionStatus.SUCCEEDED, data={"v": 1})
+
+            def stream(self, operation, *, max_items=100, max_seconds=30.0, on_item=None, **params):
+                self.windows.append(acting_person())
+                item = StreamItem(sequence=len(self.windows), received_at=datetime.now(timezone.utc), data={"v": 1})
+                if on_item is not None:
+                    on_item(item)
+                return StreamResult(operation=operation, status=ConnectionStatus.SUCCEEDED, items=(item,),
+                                    ended_because="limit")
+
+        return Ticker()
+
+
+class TestAStreamListenerListensAsItsInitiator:
+    def test_until_her_grant_ends(self, tmp_path):
+        import time
+        from types import SimpleNamespace
+
+        from src.providers.authorised_connection import AuthorisedConnection
+        from src.providers.connection_resolver import ConnectionResolver
+        from src.services.authority import Scope
+        from src.services.automation.tick import StreamListeners
+        from src.services.observations.watches import MODE_STREAM, Watch
+
+        system, authority = _system(tmp_path)
+        ticker = _Ticker()
+        runtime = SimpleNamespace(ecosystem=system.ecosystem,
+                                  connections=ConnectionResolver({"ticker": AuthorisedConnection(ticker, "ticker")},
+                                                                 "ticker"))
+        grant = authority.grants.grant("ada", Scope("connection", "ticker"), ("read",))
+        with _as("ada", authority):
+            system.ecosystem.watches.declare(Watch(watch_id="ticker_read", connection="ticker", operation="read",
+                                                   entity="ticker", mode=MODE_STREAM, listen_seconds=1))
+        listeners = StreamListeners(lambda: runtime, gap=0.05)
+        try:
+            assert listeners.refresh() == ["ticker_read"]                          # a real listener thread
+            deadline = time.time() + 10
+            while len(ticker.windows) < 3 and time.time() < deadline:
+                time.sleep(0.05)
+            assert len(ticker.windows) >= 3 and set(ticker.windows) == {"ada"}     # as her, never the owner
+            authority.grants.revoke(grant.grant_id)
+            time.sleep(1.0)                                                        # let a window in flight finish
+            frozen = len(ticker.windows)
+            time.sleep(6.0)
+            assert len(ticker.windows) == frozen                                   # refused at the connection
+            assert "revoked" in json.dumps(system.ecosystem.watches.state())
+        finally:
+            listeners.stop()

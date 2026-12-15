@@ -132,10 +132,20 @@ class SupervisionTool(Tool):
         return {"task": task.to_dict(), "text": task.describe(), "done": result.ok, "detail": result.detail}
 
     def _check(self, content: dict) -> dict:
+        """A manual check. Phase 13 M2 final review (R2): it reads the task's
+        device as whoever started the task - re-checking that they are still
+        here and still hold the grant - never as whoever asked for the check;
+        and a member may check only a task they started."""
+        from src.services.authority.initiator import NotYours, acting_for, may_act_on
+        from src.services.automation.tick import _authority
+
         task = self._supervisor.tasks.get(str(content.get("task") or ""))
         if task is None:
             raise ValueError(f"there is no supervised task called '{content.get('task')}'")
-        checked = self._supervisor.check(task)
+        if not may_act_on(task.initiator):
+            raise NotYours(f"the task '{task.title}'")
+        with acting_for(task.initiator, _authority(getattr(self._supervisor, "_ecosystem", None))):
+            checked = self._supervisor.check(task)
         return {"task": checked.to_dict(), "text": checked.describe()}
 
     def _remove(self, content: dict) -> dict:
