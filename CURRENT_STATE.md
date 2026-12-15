@@ -9,8 +9,8 @@ last and from evidence re-checked on 2026-10-02.
 ## 2026-12-15 - `main` after merging `gm-mechanisms-wip` (read this first)
 
 On 2026-12-15, at the owner's instruction, branch `gm-mechanisms-wip` was
-merged into `main` (merge commit `07216a0`; the branch, at `5447d9e`, is
-kept). Everything from "State vocabulary" down is the 2026-10-02 snapshot,
+merged into `main` (merge commits `07216a0` and `ba6570c`; the branch, at
+`335f48c`, is kept). Everything from "State vocabulary" down is the 2026-10-02 snapshot,
 kept as written. Where it disagrees with this section, this section is
 current.
 
@@ -18,19 +18,22 @@ current.
   mechanisms GM-01..GM-15, the 2026-12-14 audit repairs D1-D8 (among them the
   served page's sign-in, sessions, request-origin checks and scoped device
   tokens), the closure findings N1-N4 and P11X-05, and the Phase 11 final
-  closure (ledger P11V, P11W, P11Y; `ARCHITECTURE.md` 56-58). The GM
+  closure (ledger P11V, P11W, P11Y; `ARCHITECTURE.md` 56-58), including the
+  repair of a race that could lose a refusal at the served door, which the
+  full suite on the first merge exposed (P11Y-08). The GM
   mechanisms are IMPLEMENTED, INTEGRATED and RUNTIME VERIFIED at isolated
   doors. None is PRODUCTION VERIFIED.
 - **Brain modes.** There are three, not two. HALF BRAIN has no model. LOCAL
   MODEL is the small local model, verified by a real call. FULL BRAIN is a
   vendor model; it is CREDENTIAL BLOCKED and has never been verified. Where
   the text below calls the local model "Full Brain", P11V corrects it.
-- **Verified before the merge.** On the branch tip `5447d9e`, the full suite
-  on a copy without the owner's local files gave 9034 passed, 41 skipped,
-  0 failed. The served page at runtime passed 45/45 checks in Half Brain and
+- **Verified before the merge.** On the branch tip `335f48c`, the full suite
+  on a copy without the owner's local files gave 9035 passed, 41 skipped,
+  0 failed, and the served page at runtime passed 45/45 checks in Half Brain.
+  Earlier the same day, before the P11Y-08 repair, the served page passed
   9/10 with the real local model; the tenth was the check's own wrong
   expectation about the first turn. The merged tree's code is identical to
-  that tip; only documentation differs.
+  `335f48c`; only documentation differs.
 - **Owner decisions still open.** P11X-05 is resolved in full. Still open:
   retiring the two stale records in the production ledger
   (`ecosystem alfred retire yes`, `ecosystem connection.reservablething

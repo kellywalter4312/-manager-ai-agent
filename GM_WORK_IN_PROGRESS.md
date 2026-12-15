@@ -1,6 +1,6 @@
 # GM mechanisms — branch `gm-mechanisms-wip`
 
-> **Merged into `main` on 2026-12-15** (merge commit `07216a0`). This file is
+> **Merged into `main` on 2026-12-15** (merge commits `07216a0` and `ba6570c`). This file is
 > kept as the branch's record; `CURRENT_STATE.md` says what is true on `main`.
 
 **(As written before the merge:)** **This branch is not merged into `main`, and nothing on it is production
