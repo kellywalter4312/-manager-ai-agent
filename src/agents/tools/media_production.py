@@ -414,6 +414,11 @@ class MediaProductionTool(Tool):
             raise ValueError(
                 "clipping needs a real source video path in the request; none was found"
             )
+        # Phase 13 M2 review (R1): opened only as an artifact the acting person
+        # may read - never any file a request happens to name.
+        from src.services.artifacts.named_files import authorise_named_file
+
+        source_path = authorise_named_file(source_path, self._artifacts)
         if not source_path.exists():
             raise ValueError(f"the referenced source video does not exist: {source_path}")
 
@@ -479,6 +484,11 @@ class MediaProductionTool(Tool):
             raise ValueError(
                 "transcription needs a real source audio or video path in the request; none was found"
             )
+        # Phase 13 M2 review (R1): as above - transcription and media
+        # translation hear only what the acting person may read.
+        from src.services.artifacts.named_files import authorise_named_file
+
+        source_path = authorise_named_file(source_path, self._artifacts)
         if not source_path.exists():
             raise ValueError(f"the referenced source audio or video does not exist: {source_path}")
 

@@ -356,9 +356,50 @@ def _member_view(data: dict) -> dict:
     data["workspaces"] = [
         {**space, "panels": []} if isinstance(space, dict) else space for space in data.get("workspaces", ())
     ]
+    # Phase 13 M2 review (R5): nothing about the installation's equipment or
+    # operation - no tool names (which name the owner's connected devices and
+    # services), no capability-to-tool mapping, no provider details or
+    # warnings, no mailbox, account or heartbeat facts. A member keeps what
+    # they need: who the agents are, the Brain mode they are answered in, and
+    # the capability words they can ask for. Redacted by value, never by
+    # removing a key, so the page reads the same shape for everyone.
+    data["agents"] = [_member_agent(agent) if isinstance(agent, dict) else agent for agent in data["agents"]]
+    system = data.get("system")
+    if isinstance(system, dict):
+        data["system"] = {key: value if key in ("system_version", "timezone", "today") else _blank(value)
+                          for key, value in system.items()}
     data["viewer"] = {"person": acting_person(),
                       "scope": "member - your own things, and what the owner granted you"}
     return data
+
+
+def _blank(value: Any) -> Any:
+    """``value`` with nothing in it, its type kept - what a member's page reads
+    in place of the installation's own facts."""
+    if isinstance(value, dict):
+        return {key: _blank(inner) for key, inner in value.items()}
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, str):
+        return ""
+    if isinstance(value, (list, tuple)):
+        return []
+    return None
+
+
+def _member_agent(agent: dict) -> dict:
+    agent = dict(agent)
+    agent["tools"] = []
+    agent["capabilities"] = [
+        {**c, "tool": None} if isinstance(c, dict) else c for c in agent.get("capabilities", ())
+    ]
+    brain = agent.get("brain")
+    if isinstance(brain, dict):
+        agent["brain"] = {key: value if key in ("mode", "indicator", "verified") else _blank(value)
+                          for key, value in brain.items()}
+    return agent
 
 
 def route(path: str, system: LiveSystem) -> tuple[int, bytes, str]:

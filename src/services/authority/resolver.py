@@ -9,10 +9,13 @@ The question is always: may *this person* do *this operation* on *this scope*?
 The answer is a ``Decision`` that says yes or no and, either way, on what
 basis - the six concepts this project keeps apart stay apart in it:
 
-    OWNER        the installation's owner: Alfred's primary authority, over
-                 the installation and everything that is not another person's
-                 own (a member's own memories and files are that member's -
-                 sharing them is Milestone 3's governed sharing)
+    OWNER        the installation's owner: Alfred's primary authority, who
+                 governs every resource - sees that it exists and whose it is
+                 (src/services/authority/inventory.py), grants and revokes
+                 access to their own, decides lifecycle - but does not read a
+                 member's own memories or files: those are the member's, and
+                 any exceptional access to them must be explicit, disclosed
+                 and audited (Milestone 3)
     OWN          the resource is this person's own (ownership)
     PERSONAL     open to every signed-in person by its own nature - talking,
                  their own memories, arithmetic - never anyone else's things
@@ -29,7 +32,9 @@ basis - the six concepts this project keeps apart stay apart in it:
 
 Least privilege: whatever is not the owner's, not the person's own, not open
 by nature and not granted is refused - including anything this module has
-never heard of.
+never heard of. A grant reaches only the installation owner's resources: a
+resource another person owns is never covered by one, wildcard included
+(Phase 13 M2 review, R3).
 """
 
 from __future__ import annotations
@@ -128,7 +133,8 @@ class Authority:
     # -- the decision ---------------------------------------------------------
 
     def decide(self, person: str, scope: Scope, operation: str = "use", *, methods: Iterable[str] = (),
-               resource_owner: "str | None" = None, personal: bool = False, record: bool = True) -> Decision:
+               resource_owner: "str | None" = None, personal: bool = False, record: bool = True,
+               continuing: bool = False) -> Decision:
         operation = str(operation or "use").strip().lower()
 
         def answer(allowed: bool, basis: str, reason: str, **extra: str) -> Decision:
@@ -147,6 +153,11 @@ class Authority:
             return answer(False, ADMIN, "That is for the installation's owner to do.")
         if resource_owner is not None and resource_owner == person:
             return Decision(True, OWN, "it is yours", person, scope, operation)
+        if resource_owner is not None and resource_owner != OWNER:
+            # Phase 13 M2 review (R3): a grant delegates the installation
+            # owner's resources, never another person's own - not even "*".
+            # Sharing one's own things is that person's to do (Milestone 3).
+            return answer(False, DENIED, "That belongs to someone else - it is theirs to share.")
         if personal:
             return Decision(True, PERSONAL, "open to everyone signed in, on their own things", person, scope, operation)
 
@@ -172,6 +183,11 @@ class Authority:
         if standing:
             return answer(True, GRANT, "granted by the installation's owner", grant_id=standing[0].grant_id)
         grant: Grant = strong_enough[0]
+        if continuing:
+            # The second half of one use the owner already approved - the yes to
+            # an action raised under that approval. The grant must still hold
+            # (checked above); no further approval is taken or asked for.
+            return answer(True, APPROVED, "continuing a use the owner approved", grant_id=grant.grant_id)
         if self.approvals is None:
             return answer(False, APPROVAL, f"{_what(scope).capitalize()} needs the owner's approval each time, "
                                            "and approvals cannot be asked for here.", grant_id=grant.grant_id)

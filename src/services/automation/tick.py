@@ -25,6 +25,7 @@ from typing import Any, Callable
 
 from src.services.audit.action_log import owner_state_writes
 from src.services.observations.store import utc_now
+from src.services.authority.initiator import acting_for
 from src.services.observations.watches import sample
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,13 @@ class TickReport:
         body = [f"  {line}" for line in self.lines] or ["  nothing was due"]
         tail = [f"  FAILED {line}" for line in self.failures]
         return "\n".join([head, *body, *tail])
+
+
+def _authority(ecosystem: Any) -> Any:
+    """Who decides for the people deferred work runs as - bound by the
+    composition root (``ecosystem.bind_provider("authority", ...)``)."""
+    provider = getattr(ecosystem, "provider", None)
+    return provider("authority") if callable(provider) else None
 
 
 def _connection(connections: Any, name: str) -> Any:
@@ -108,12 +116,16 @@ def _watches_step(ecosystem: Any, connections: Any, now: datetime) -> "str | Non
     handed_over = []
     with _LISTENED_LOCK:
         listened = set(_LISTENED)
+    authority = _authority(ecosystem)
     for watch in ecosystem.watches.due(now):
         if watch.watch_id in listened:
             continue
-        outcome = sample(watch, _connection(connections, watch.connection), ecosystem.observe, now=now)
-        ecosystem.watches.note(outcome, now)
-        handed = hand_over_frames(watch, ecosystem, list(outcome.frames))
+        # Phase 13 M2 review (R2): as whoever set the watch going - never the
+        # owner in their place; their grant is re-checked by the connection.
+        with acting_for(watch.initiator, authority):
+            outcome = sample(watch, _connection(connections, watch.connection), ecosystem.observe, now=now)
+            ecosystem.watches.note(outcome, now)
+            handed = hand_over_frames(watch, ecosystem, list(outcome.frames))
         if handed:
             logger.info("frames from %s: %s", watch.watch_id, handed)
             handed_over.append(f"{watch.watch_id}: {handed}")
@@ -219,9 +231,12 @@ class StreamListeners:
                 if connection is None:
                     return
                 now = utc_now()
-                outcome = sample(watch, connection, ecosystem.observe, now=now)
-                ecosystem.watches.note(outcome, now)
-                hand_over_frames(watch, ecosystem, list(outcome.frames))
+                # Phase 13 M2 review (R2): this thread listens as whoever set
+                # the watch going, re-checked on every window.
+                with acting_for(watch.initiator, _authority(ecosystem)):
+                    outcome = sample(watch, connection, ecosystem.observe, now=now)
+                    ecosystem.watches.note(outcome, now)
+                    hand_over_frames(watch, ecosystem, list(outcome.frames))
                 if self._stop.wait(self._gap if outcome.ok else max(self._gap, 5.0)):
                     return
         except Exception:  # noqa: BLE001 - one listener's failure ends only itself

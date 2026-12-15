@@ -1744,6 +1744,8 @@ class SpecialistCapabilities:
             governance_log=getattr(skills, "_governance_log", None),
             assist=getattr(skills, "_assist", None),
             translate=translate,
+            # Phase 13 M2 review (R1): what a named file is checked against.
+            artifacts=runtime.artifacts,
         )
 
     def __call__(self, agent, task):
@@ -1752,7 +1754,7 @@ class SpecialistCapabilities:
         from src.core.contracts import TaskResult
         from src.manager.guided_interaction import guided_interaction_response
         from src.services.memory.guidance import crisis_signal
-        from src.services.authority.gates import capability_authority, confirmation_refusal
+        from src.services.authority.gates import capability_authority, confirmation_authority
 
         config, live = self._live()
         if crisis_signal(task.description) and "personal_guidance" in live:
@@ -1779,11 +1781,6 @@ class SpecialistCapabilities:
                 # communication from a specialist while a confirmation was
                 # still open did not stop it - the next "yes" still
                 # attempted the real call.
-                stale = confirmation_refusal(confirmation, live)
-                if stale:
-                    # Phase 13: the person no longer holds what this was raised under.
-                    sessions.clear_confirmation(agent.name)
-                    return TaskResult.failure(task, agent.name, stale)
                 capability_name = "connected_action" if confirmation.connection else "communication"
                 if capability_name not in reachable:
                     sessions.clear_confirmation(agent.name)
@@ -1794,7 +1791,15 @@ class SpecialistCapabilities:
                         "executed and nothing is pending any more.",
                     )
             if confirmation is not None or sessions.pending_clarification(agent.name) is not None:
-                resolved = guided_interaction_response(self.request_for(agent, task))
+                # Phase 13 M2 review (R7): a yes executes under the authority of
+                # the capability that raised the action, decided again now.
+                gate = (confirmation_authority(confirmation, live) if confirmation is not None
+                        else capability_authority(OPEN_CONVERSATION))
+                with gate as decision:
+                    if not decision.allowed:
+                        sessions.clear_confirmation(agent.name)
+                        return TaskResult.failure(task, agent.name, decision.reason)
+                    resolved = guided_interaction_response(self.request_for(agent, task))
                 if resolved is not None:
                     return resolved
         # A declared connection named in the request reaches the one governed

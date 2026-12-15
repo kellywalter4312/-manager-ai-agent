@@ -260,6 +260,10 @@ class PendingConfirmation:
     # capability (src/services/authority/gates.py::confirmation_refusal).
     # Stamped by ``ActivitySessions.raise_confirmation``.
     raised_under: str = ""
+    # Phase 13 M2 review (R7): the owner's approval the raising use was made
+    # under, when its grant asks for one - carried to this action's yes, and
+    # to nothing else.
+    raised_approval: str = ""
 
     def __post_init__(self) -> None:
         if not str(self.operation).strip():
@@ -384,9 +388,10 @@ class ActivitySessions:
         if not confirmation.raised_under:
             from dataclasses import replace
 
-            from src.services.authority.gates import running_capability
+            from src.services.authority.gates import running_approval, running_capability
 
-            confirmation = replace(confirmation, raised_under=running_capability())
+            confirmation = replace(confirmation, raised_under=running_capability(),
+                                   raised_approval=running_approval())
         with self._lock:
             self._confirmations[self._key(agent_key)] = confirmation
 

@@ -13903,3 +13903,36 @@ local model - leaves people, grants, owners and Alfred's identity as they were;
 the same holds by construction for the visual environment and every other
 provider, because people, grants and owners live in their own stores, not in
 any provider.
+
+### 61.1 Pre-merge review corrections (2026-12-15)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P13-M2, "Pre-merge review corrections".)*
+
+**Ownership, privacy, governance and access are four different things.** A
+resource is its person's (ownership); nobody else reads it by default, the
+owner included (privacy); the owner nevertheless governs every resource - sees
+that it exists, whose it is and its lifecycle, through a metadata-only
+inventory - and decides who may use the installation's own (governance); and
+reading someone else's contents is always an explicit, recorded act - a grant
+over the owner's own resources today, a person's consented share or a
+disclosed governance act in Milestone 3 (access). A grant therefore never
+reaches a resource another person owns.
+
+**A path is not a permission.** A granted capability says what work a person
+may have done, never which files they may open: a path a request names - from
+a person, a model, a specialist or a tool - opens, for anyone but the owner,
+only as an artifact that person may read, resolved to its one real file.
+
+**Deferred work carries its initiator.** Whatever runs later - the tick, a
+stream listener, a supervised task's checks - runs as the person who set it
+going, never as the owner in their place, and is re-checked every time; work
+that cannot yet carry its initiator's authority is the owner's alone until it
+can.
+
+**A yes is the second half of the act it answers.** It executes under the
+authority the act was raised under, decided again, for the person it was
+raised for - never under conversation's wider allowance, never reusable.
+
+**Resource-checked tools.** A tool whose every operation passes through a
+resource that checks the acting person's own grant (a guarded connection)
+needs no grant of its own; the resource decides, operation by operation.

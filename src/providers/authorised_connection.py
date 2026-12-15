@@ -38,9 +38,14 @@ class AuthorisedConnection:
     def unguarded(self) -> Connection:
         return self._inner
 
-    def _refusal(self, operation: str) -> "str | None":
+    def refusal_for(self, operation: str) -> "str | None":
+        """Why the acting person may not perform ``operation`` here, or None -
+        asked before a confirmation is offered (Phase 13 M2 review), so nobody
+        is asked "Proceed?" about something they cannot do."""
         decision = decide(Scope("connection", self._scope_name), operation)
         return None if decision.allowed else decision.reason
+
+    _refusal = refusal_for
 
     def execute(self, operation: str, **params: Any) -> ConnectionResult:
         refusal = self._refusal(operation)

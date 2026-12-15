@@ -72,14 +72,18 @@ class PerceptionTool(Tool):
                 return artifact, candidate.read_bytes(), kind
         raise PerceptionError(f"'{latest.title}' holds no picture or recording to look at")
 
-    @staticmethod
-    def _named_file(path: str) -> "tuple[None, bytes, str]":
+    def _named_file(self, path: str) -> "tuple[None, bytes, str]":
         """A picture or recording named by its path - the same reach
-        image_analysis and clip_video already have for a named file."""
+        image_analysis and clip_video already have for a named file, and the
+        same limit (Phase 13 M2 review, R1): for anyone but the owner, only an
+        artifact they may read."""
+        from src.services.artifacts.named_files import authorise_named_file
+
         candidate = Path(path)
         kind = _MEDIA_SUFFIXES.get(candidate.suffix.lower(), "")
         if not kind:
             raise PerceptionError(f"'{candidate.name}' is not a picture or recording I can look at")
+        candidate = authorise_named_file(candidate, self._store)
         if not candidate.is_file():
             raise PerceptionError(f"I couldn't find '{path}'")
         return None, candidate.read_bytes(), kind

@@ -176,7 +176,7 @@ class ToolSet:
         # owner granted them, or a grant on the tool itself.
         from src.services.authority.gates import tool_refusal
 
-        refused = tool_refusal(requested)
+        refused = tool_refusal(requested, tool)
         if refused:
             return ToolResult.rejected(requested, refused)
 

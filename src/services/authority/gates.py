@@ -52,6 +52,7 @@ PERSON_ACCESS = (PERSONAL_ACCESS, RESOURCE_ACCESS, DELEGATED_ACCESS, ADMINISTRAT
 
 _GRANTED_CAPABILITY: "ContextVar[str]" = ContextVar("granted_capability", default="")
 _RUNNING_CAPABILITY: "ContextVar[str]" = ContextVar("running_capability", default="")
+_RUNNING_APPROVAL: "ContextVar[str]" = ContextVar("running_approval", default="")
 
 
 def running_capability() -> str:
@@ -60,8 +61,14 @@ def running_capability() -> str:
     return _RUNNING_CAPABILITY.get()
 
 
+def running_approval() -> str:
+    """The owner's approval the running capability was used under, if it was -
+    so a confirmation it raises carries that one use forward, never a new one."""
+    return _RUNNING_APPROVAL.get()
+
+
 def decide(scope: Scope, operation: str = "use", *, resource_owner: "str | None" = None, personal: bool = False,
-           record: bool = True) -> Decision:
+           record: bool = True, continuing: bool = False) -> Decision:
     """The acting person's authority for ``operation`` on ``scope``."""
     context = acting_context()
     person = context.person
@@ -82,7 +89,7 @@ def decide(scope: Scope, operation: str = "use", *, resource_owner: "str | None"
         return Decision(False, DENIED, "You haven't been given access to that. The installation's owner can grant it.",
                         person, scope, operation)
     return authority.decide(person, scope, operation, methods=context.methods, resource_owner=resource_owner,
-                            personal=personal, record=record)
+                            personal=personal, record=record, continuing=continuing)
 
 
 def agent_refusal(agent_name: str, *, record: bool = True) -> "str | None":
@@ -91,40 +98,65 @@ def agent_refusal(agent_name: str, *, record: bool = True) -> "str | None":
 
 
 @contextmanager
-def capability_authority(capability: Any) -> Iterator[Decision]:
+def capability_authority(capability: Any, *, continuing_approval: bool = False) -> Iterator[Decision]:
     """Decide whether the acting person may use ``capability``, and - when the
     owner granted it - let the tools it works through run under that grant
-    until it finishes."""
+    until it finishes. ``continuing_approval``: this is the second half of one
+    use the owner already approved (a confirmation's yes) - no new approval."""
     name = str(getattr(capability, "name", capability))
     access = getattr(capability, "person_access", DELEGATED_ACCESS)
     if access == ADMINISTRATIVE_ACCESS:
         decision = decide(Scope("admin", name), "manage")
     else:
         decision = decide(Scope("capability", name), "use",
-                          personal=access in (PERSONAL_ACCESS, RESOURCE_ACCESS))
+                          personal=access in (PERSONAL_ACCESS, RESOURCE_ACCESS), continuing=continuing_approval)
     token = _GRANTED_CAPABILITY.set(name) if decision.delegated else None
     running = _RUNNING_CAPABILITY.set(name) if decision.allowed else None
+    approval = _RUNNING_APPROVAL.set(decision.approval_id) if decision.allowed else None
     try:
         yield decision
     finally:
+        if approval is not None:
+            _RUNNING_APPROVAL.reset(approval)
         if running is not None:
             _RUNNING_CAPABILITY.reset(running)
         if token is not None:
             _GRANTED_CAPABILITY.reset(token)
 
 
-def confirmation_refusal(confirmation: Any, capabilities: Any) -> "str | None":
-    """Whether a "yes" may still execute ``confirmation`` for the acting
-    person: only while they hold the capability it was raised under
-    (``capabilities`` maps names to capabilities). The owner's always may."""
-    if acting_context().person == OWNER or confirmation is None:
-        return None
-    raised = getattr(confirmation, "raised_under", "")
+@contextmanager
+def confirmation_authority(confirmation: Any, capabilities: Any) -> Iterator[Decision]:
+    """The authority a "yes" executes ``confirmation`` under (Phase 13 M2
+    review, R7): the capability it was raised under, decided again now for the
+    person answering - who can only ever be the person it was raised for, since
+    pending actions are kept per person. Never open conversation's authority:
+    the tools the action works through run exactly as they did when it was
+    raised, and no further. An action raised under an approved use carries that
+    one approval to its yes; nothing else carries over. The owner's own pending
+    actions are theirs, as always. ``capabilities`` maps names to capabilities."""
+    person = acting_context().person
+    if person == OWNER or confirmation is None:
+        yield Decision(True, OWNER_BASIS, "the installation's owner", person, Scope("capability", "confirmation"), "use")
+        return
+    raised = str(getattr(confirmation, "raised_under", "") or "")
     capability = capabilities.get(raised) if raised else None
     if capability is None:
-        return "Nothing was done: that action is not one you may confirm."
-    refusal = capability_refusal(capability)
-    return f"Nothing was done: {refusal}" if refusal else None
+        yield Decision(False, DENIED, "Nothing was done: that action is not one you may confirm.", person,
+                       Scope("capability", raised or "unknown"), "use")
+        return
+    with capability_authority(capability, continuing_approval=bool(getattr(confirmation, "raised_approval", ""))) as d:
+        if not d.allowed:
+            from dataclasses import replace as _replace
+
+            d = _replace(d, reason=f"Nothing was done: {d.reason}")
+        yield d
+
+
+def confirmation_refusal(confirmation: Any, capabilities: Any) -> "str | None":
+    """Whether a "yes" may still execute ``confirmation`` for the acting
+    person - see ``confirmation_authority``."""
+    with confirmation_authority(confirmation, capabilities) as decision:
+        return None if decision.allowed else decision.reason
 
 
 def capability_refusal(capability: Any) -> "str | None":
@@ -132,8 +164,13 @@ def capability_refusal(capability: Any) -> "str | None":
         return None if decision.allowed else decision.reason
 
 
-def tool_refusal(tool_name: str) -> "str | None":
+def tool_refusal(tool_name: str, tool: Any = None) -> "str | None":
     if acting_context().person == OWNER or _GRANTED_CAPABILITY.get():
+        return None
+    # Phase 13 M2 review (R6): a tool whose every operation goes through a
+    # resource that checks the acting person's own grant (a guarded connection)
+    # needs no grant of its own - the resource decides, operation by operation.
+    if getattr(tool, "resource_checked", False):
         return None
     decision = decide(Scope("tool", tool_name), "use")
     return None if decision.allowed else decision.reason

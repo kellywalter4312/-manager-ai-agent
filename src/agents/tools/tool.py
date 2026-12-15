@@ -315,6 +315,12 @@ class Tool(ABC):
     own errors - the boundary does both.
     """
 
+    # Phase 13 M2 review (R6): True only for a tool whose every operation is
+    # performed through a resource that checks the acting person's own grant
+    # (a guarded connection) - the resource decides each operation, so the
+    # tool needs no grant of its own. False for every other tool.
+    resource_checked: bool = False
+
     @property
     @abstractmethod
     def spec(self) -> ToolSpec:

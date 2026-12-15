@@ -212,6 +212,8 @@ ECOSYSTEM MECHANISMS (GM campaign)
   people auth              how people prove who they are: the methods built
                            here, those declared but not built, and recovery
   people ownership         every kind of resource and who owns it
+  people resources [<id>]  what exists and whose - owner, kind, id, created,
+                           versions, size, lifecycle - never its contents
                            (the owner's alone; a member may talk, and keeps
                            their own memories, profile and room)
 """
@@ -514,6 +516,8 @@ def _run_people(runtime: Any, rest: str) -> str:
         return _describe_authentication()
     if action == "ownership":
         return _describe_ownership()
+    if action in ("resources", "inventory"):
+        return _describe_resources(runtime, registry, words[1] if len(words) > 1 else "")
     return ("use: people | people add <id> <Name> | people code <id> | people revoke <id> | "
             "people grant <id> <kind>:<name> [operations] [for/until ...] [with approval] [needs ...] | "
             "people grants [<id>] | people ungrant <grant> | people approvals | people approve|deny <request> | "
@@ -578,12 +582,17 @@ def _run_grants(runtime: Any, registry: Any, action: str, args: "list[str]") -> 
             return f"nothing granted: no active person '{args[0]}' (the owner holds everything already)"
         try:
             scope = Scope.parse(args[1])
+            refusal = _not_the_owners_to_grant(runtime, scope)
+            if refusal:
+                return f"nothing granted: {refusal}"
             operations, expires, approval, assurance = _grant_terms(args[2:])
             grant = grants.grant(person.person_id, scope, operations, expires_at=expires,
                                  requires_approval=approval, min_assurance=assurance)
         except (ValueError, GrantError) as exc:
             return f"nothing granted: {exc}"
         how = {
+            "artifact": (" - your own artifacts only: a person's own are never covered by a grant"
+                         if scope.name == "*" else ""),
             "connection": " - they ask for it in conversation; the connection checks this grant on every operation",
             "account": " - checked wherever the account is reached, whichever agent or capability reads it",
             "agent": " - they may talk with and hand work to this agent; what it does for them is checked as it runs",
@@ -605,6 +614,70 @@ def _run_grants(runtime: Any, registry: Any, action: str, args: "list[str]") -> 
     if action == "approve":
         return f"Approved: {decided.describe()} - good for one use, within 15 minutes"
     return f"Denied: {decided.describe()}"
+
+
+def _not_the_owners_to_grant(runtime: Any, scope: Any) -> str:
+    """Why ``scope`` cannot be granted by the installation's owner, or '' -
+    Phase 13 M2 review (R3): a grant delegates the owner's own resources; an
+    artifact that is another person's own is theirs to share (Milestone 3),
+    and an id that names no artifact is refused rather than kept for later."""
+    from src.services.people import OWNER
+
+    if scope.kind != "artifact" or scope.name == "*":
+        return ""
+    store = getattr(runtime, "artifacts", None)
+    store = store.unscoped() if hasattr(store, "unscoped") else store
+    artifact = store.get(scope.name) if store is not None else None
+    if artifact is None:
+        return f"there is no artifact '{scope.name}'"
+    if (artifact.person or OWNER) != OWNER:
+        return (f"artifact {scope.name} is {artifact.person}'s own - a person's own things are theirs to share "
+                "(governed sharing is Milestone 3); a grant delegates only your own")
+    return ""
+
+
+def _describe_resources(runtime: Any, registry: Any, only: str) -> str:
+    """The owner's governance view (Phase 13 M2 review, G1): what exists and
+    whose, as metadata - never a title, a record or a byte of content."""
+    from src.services.audit.action_log import ActionLogEntry, record_action, utc_now
+    from src.services.authority.grants import GrantStore
+    from src.services.authority.inventory import (
+        ACTIVE, FUTURE_LIFECYCLE, artifact_entries, lifecycle_status, memory_counts, session_counts)
+    from src.services.people import OWNER
+
+    settings = getattr(runtime, "settings", None)
+    entries = artifact_entries(getattr(runtime, "artifacts", None), registry)
+    memories = memory_counts(getattr(settings, "memory_dir", None))
+    sessions = session_counts(getattr(settings, "sessions_dir", None))
+    grants = GrantStore(getattr(settings, "grants_path", "data/people/grants.json"))
+    people = [p.person_id for p in registry.all()]
+    for person in {e.owner for e in entries} | set(memories) | set(sessions):
+        if person not in people:
+            people.append(person)
+    if only:
+        people = [p for p in people if p == only]
+        if not people:
+            return f"no person '{only}' holds anything here"
+    lines = ["RESOURCES - what exists and whose: metadata only, never contents",
+             "  (a member's own things stay theirs; what becomes of them when someone leaves - "
+             f"{', '.join(FUTURE_LIFECYCLE)} - is decided in Milestone 3; until then they are held)"]
+    for person in people:
+        mine = [e for e in entries if e.owner == person]
+        size = sum(e.size_bytes or 0 for e in mine)
+        held = sum(1 for g in grants.for_person(person) if g.active()) if person != OWNER else 0
+        status = lifecycle_status(person, registry)
+        lines.append(f"  {person} ({status}): {len(mine)} artifact(s), {size:,} bytes; "
+                     f"{memories.get(person, 0)} memory record(s); {sessions.get(person, 0)} saved session(s)"
+                     + (f"; {held} active grant(s)" if person != OWNER else ""))
+        lines += [f"    {entry.describe()}" for entry in mine]
+    try:
+        record_action(ActionLogEntry(timestamp=utc_now().isoformat(), actor="owner",
+                                     capability="governance.inventory", succeeded=True))
+    except Exception:  # noqa: BLE001 - recording a look never stops it
+        pass
+    if all(e.status == ACTIVE for e in entries):
+        lines.append("  nothing is held for a person who has left")
+    return "\n".join(lines)
 
 
 def _describe_authentication() -> str:

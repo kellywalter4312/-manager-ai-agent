@@ -675,6 +675,8 @@ def _bind_ecosystem_providers(runtime: Runtime) -> None:
     from src.agents.tools.artifact_production import ArtifactProductionTool
 
     ecosystem.bind_provider("perception", runtime.perception)
+    # Phase 13 M2 review (R2): who decides for the people deferred work runs as.
+    ecosystem.bind_provider("authority", getattr(runtime, "authority", None))
     # GM-12: what the capture pipeline works through - the artifact store every
     # capture is kept in, the hearing axis (the same transcriber transcribe_media
     # uses, replaced here on every live rebind), the one artifact tool a
@@ -1264,6 +1266,9 @@ def build_manager(
     # ManagerAgent.retain, never a second implementation of it. This is
     # the only place this call happens.
     own_skills.bind_retain(manager.retain)
+    # Phase 13 M2 review (R1): named files are checked against what the acting
+    # person may read.
+    own_skills.bind_artifacts(runtime.artifacts)
     if sensitivity is not None:
         manager.bind_sensitivity(sensitivity, reasoning_ceiling)
         # Kept so a live reasoning switch (rebind_reasoning) changes the

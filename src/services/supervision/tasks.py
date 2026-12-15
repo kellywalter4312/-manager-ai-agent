@@ -121,6 +121,10 @@ class SupervisedTask:
     progressed_at: str = ""
     recoveries: int = 0
     history: "tuple[dict, ...]" = ()
+    # Phase 13 M2 review (R2): who started it, when not the installation's
+    # owner - checked on the tick as that person (src/services/authority/
+    # initiator.py); empty, and absent from the file, for the owner.
+    initiator: "Mapping[str, Any]" = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not " ".join(str(self.title or "").split()):
@@ -153,7 +157,7 @@ class SupervisedTask:
                 "max_recoveries": self.max_recoveries, "state": self.state, "progress": self.progress,
                 "last_reading": dict(self.last_reading), "started_by": self.started_by, "started_at": self.started_at,
                 "checked_at": self.checked_at, "progressed_at": self.progressed_at, "recoveries": self.recoveries,
-                "history": list(self.history)[-40:]}
+                "history": list(self.history)[-40:], **({"initiator": dict(self.initiator)} if self.initiator else {})}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SupervisedTask":
@@ -166,7 +170,7 @@ class SupervisedTask:
                    last_reading=dict(data.get("last_reading") or {}), started_by=str(data.get("started_by") or ""),
                    started_at=str(data.get("started_at") or ""), checked_at=str(data.get("checked_at") or ""),
                    progressed_at=str(data.get("progressed_at") or ""), recoveries=int(data.get("recoveries") or 0),
-                   history=tuple(data.get("history") or ()))
+                   history=tuple(data.get("history") or ()), initiator=dict(data.get("initiator") or {}))
 
 
 class TaskRegistry:
@@ -194,9 +198,13 @@ class TaskRegistry:
         return self._document.update(change)
 
     def remove(self, reference: str) -> bool:
+        from src.services.authority.initiator import NotYours, may_act_on
+
         task = self.get(reference)
         if task is None:
             return False
+        if not may_act_on(task.initiator):
+            raise NotYours(f"the task '{task.title}'")
 
         def change(items: list) -> bool:
             items[:] = [i for i in items if i.get("task_id") != task.task_id]
@@ -245,7 +253,12 @@ class Supervisor:
     def start(self, task: SupervisedTask, *, by: str) -> "tuple[SupervisedTask, Any]":
         """Carry out a confirmed start: run the start operation, then begin
         supervising. A start the device refused leaves no running task."""
+        from src.services.authority.initiator import initiator_now
+
         self.validate(task)
+        # Phase 13 M2 review (R2): started as the acting person, and checked on
+        # the tick as them from now on.
+        task = replace(task, initiator=task.initiator or initiator_now())
         at = _now()
         result = self._run(task, task.start["operation"], task.start.get("params") or {})
         if not result.ok:
@@ -262,9 +275,13 @@ class Supervisor:
     def control(self, reference: str, action: str, *, by: str) -> "tuple[SupervisedTask, Any]":
         """A confirmed pause / resume / cancel / recover, through the task's
         own declared operation for it."""
+        from src.services.authority.initiator import NotYours, may_act_on
+
         task = self.tasks.get(reference)
         if task is None:
             raise ValueError(f"there is no supervised task called '{reference}'")
+        if not may_act_on(task.initiator):
+            raise NotYours(f"the task '{task.title}'")
         if action not in task.controls:
             offered = ", ".join(sorted(task.controls)) or "nothing"
             raise ValueError(f"'{task.title}' declares no way to {action} it (it can: {offered})")
@@ -398,10 +415,16 @@ class Supervisor:
 
 def supervision_step(ecosystem: Any, connections: Any, now: datetime) -> "str | None":
     """The tick step: check every running task that is due."""
+    from src.services.authority.initiator import acting_for
+    from src.services.automation.tick import _authority
+
     supervisor = Supervisor(ecosystem, connections)
     lines = []
     for task in supervisor.due(now):
-        checked = supervisor.check(task, now)
+        # Phase 13 M2 review (R2): checked as whoever started it - never the
+        # owner in their place.
+        with acting_for(task.initiator, _authority(ecosystem)):
+            checked = supervisor.check(task, now)
         progress = f" {checked.progress:.0%}" if checked.progress is not None else ""
         lines.append(f"{checked.title}: {checked.state}{progress}")
     return ("supervised: " + "; ".join(lines)) if lines else None

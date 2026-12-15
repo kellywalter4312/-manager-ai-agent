@@ -540,7 +540,10 @@ class TestCapabilityDeclarations:
             if capability.person_access != DELEGATED_ACCESS:
                 assert capability.person_access_reason.strip(), capability.name
         administrative = {n for n, c in everything.items() if c.person_access == "administrative"}
-        assert administrative == {"capture_policy", "sensitivity_rules", "deployment"}
+        # condition_watch and spatial_interaction: owner-only for now, until their
+        # deferred work can run as the person who declared it (review R2).
+        assert administrative == {"capture_policy", "sensitivity_rules", "deployment", "condition_watch",
+                                  "spatial_interaction"}
         for owners_resource in ("connected_action", "communication", "calendar", "knowledge", "create_artifact",
                                 "start_recording", "live_view", "select_voice"):
             assert everything[owners_resource].person_access in ("delegated", "resource"), owners_resource

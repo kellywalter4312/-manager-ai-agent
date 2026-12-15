@@ -487,6 +487,10 @@ class CapabilityRequest:
     # P11W-N2: what the live system has, for an honest "what can you do?" -
     # ``capability_facts() -> src.manager.capability_needs.SystemFacts``.
     capability_facts: "Callable[[], Any] | None" = None
+    # Phase 13 M2 review (R1): the artifact store as the acting person sees it
+    # (``Runtime.artifacts``) - what a file a request names by path is checked
+    # against. None: nobody but the owner may open a named file.
+    artifacts: "Any | None" = None
 
     @property
     def knows_the_user(self) -> bool:
@@ -3788,7 +3792,15 @@ def image_authenticity(request: CapabilityRequest) -> TaskResult:
     described = None
     match = _IMAGE_PATH_PATTERN.search(request.task.description)
     if match is not None:
-        image_path = Path(match.group(0))
+        # Phase 13 M2 review (R1): a path a request names is opened only as an
+        # artifact the acting person may read - the owner's own machine aside
+        # (src/services/artifacts/named_files.py).
+        from src.services.artifacts.named_files import NamedFileRefused, authorise_named_file
+
+        try:
+            image_path = authorise_named_file(match.group(0), request.artifacts)
+        except NamedFileRefused as exc:
+            return TaskResult.failure(request.task, request.own_name, str(exc))
     else:
         described, shared_path = _shared_media(request, ("image",))
         if shared_path is None:
@@ -3959,6 +3971,7 @@ def image_analysis(request: CapabilityRequest) -> TaskResult:
     moving = False
     match = _IMAGE_PATH_PATTERN.search(request.task.description)
     named_video = find_video_path(request.task.description)
+    named = match is not None or named_video is not None
     if match is not None:
         image_path = Path(match.group(0))
     elif named_video is not None:
@@ -3983,6 +3996,16 @@ def image_analysis(request: CapabilityRequest) -> TaskResult:
             )
         image_path = Path(shared_path)
         moving = _is_moving_medium(described, shared_path)
+    if named:
+        # Phase 13 M2 review (R1): a path a request names is opened only as an
+        # artifact the acting person may read - the owner's own machine aside
+        # (src/services/artifacts/named_files.py).
+        from src.services.artifacts.named_files import NamedFileRefused, authorise_named_file
+
+        try:
+            image_path = authorise_named_file(image_path, request.artifacts)
+        except NamedFileRefused as exc:
+            return TaskResult.failure(request.task, request.own_name, str(exc))
     if not image_path.is_file():
         return TaskResult.failure(
             request.task, request.own_name,
@@ -9051,6 +9074,15 @@ def connected_action(request: CapabilityRequest) -> TaskResult:
             )
         params = {p.name: supplied[p.name.lower()] for p in parameters if p.name.lower() in supplied}
 
+    # Phase 13 M2 review: whether the acting person may perform this operation
+    # at all is the guarded connection's own question - asked before anything
+    # is offered for confirmation. (Execution asks it again, whatever happens
+    # in between.)
+    person_refusal = getattr(connection, "refusal_for", None)
+    refused = person_refusal(operation) if callable(person_refusal) else None
+    if refused:
+        return TaskResult.failure(request.task, request.own_name, refused)
+
     is_consequential = connection.requires_confirmation_for(operation)
 
     # Context-Aware Agent Capability & Safety Governance: one more,
@@ -13062,6 +13094,10 @@ OBSERVATION_WATCH = ManagerCapability(
 
 CONDITION_WATCH = ManagerCapability(
     name="condition_watch",
+    person_access="administrative",
+    person_access_reason=("owner-only for now (Phase 13 M2 review, R2): a condition fires on the tick and its "
+                          "notification or proposed action reaches the owner - it cannot yet run as, or report "
+                          "to, the person who declared it (per-person delivery: Milestone 3)"),
     capabilities=frozenset({"condition_watch"}),
     handle=condition_watch,
     description=(
@@ -13262,6 +13298,10 @@ SUPERVISED_TASK = ManagerCapability(
 
 SPATIAL_INTERACTION = ManagerCapability(
     name="spatial_interaction",
+    person_access="administrative",
+    person_access_reason=("owner-only for now (Phase 13 M2 review, R2): an anchor or input binding acts later, "
+                          "when the owner's devices report input - it cannot yet act as the person who declared "
+                          "it (per-person bindings: Milestone 4)"),
     capabilities=frozenset({"spatial_interaction"}),
     handle=spatial_interaction,
     description=(

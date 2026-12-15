@@ -19,6 +19,11 @@ way around it. Authentication methods are an open registry (sign-in codes,
 device tokens and the local machine built; passkeys and biometrics declared,
 not built). Two Milestone 1 defects were found and fixed. Ledger P13-M2.
 
+The owner's pre-merge review of `5f69310` then found R1-R7 and G1 (named file paths, background work running
+as the owner, cross-person grants, two member-page leaks, connection tools and a member's own yes refused, and
+no owner view of members' resources); all are corrected in a second commit on the same branch, each held by a
+regression test, with condition watches and spatial bindings owner-only for now. Still not pushed or merged.
+
 ## 2026-12-15 - Phase 13, first milestone (branch `phase13-person`)
 
 The readiness repairs are merged and pushed (`main` = `origin/main` =

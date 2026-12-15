@@ -61,7 +61,15 @@ def tool_name_for(connection_name: str, operation: str) -> str:
 
 
 class ConnectionActionTool(Tool):
-    """One governed action through one Connection."""
+    """One governed action through one Connection.
+
+    Phase 13 M2 review (R6): resource-checked - the connection is always the
+    guarded one (``AuthorisedConnection``), which decides every operation for
+    the acting person against their own connection grant, so a person granted
+    ``connection:<name> <operation>`` reaches it through this tool and nothing
+    else does."""
+
+    resource_checked = True
 
     def __init__(
         self,
@@ -72,6 +80,10 @@ class ConnectionActionTool(Tool):
         parameters: "tuple" = (),
         observe: "object | None" = None,
     ) -> None:
+        from src.providers.authorised_connection import AuthorisedConnection
+
+        if type(connection) is not AuthorisedConnection:
+            connection = AuthorisedConnection(connection, connection.name)
         self._connection = connection
         self._operation = operation
         self._description = description
