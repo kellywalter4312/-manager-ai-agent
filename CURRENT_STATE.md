@@ -6,6 +6,41 @@ chronological, and the full requirement record is in `REQUIREMENT_LEDGER.md`.
 Where they and this file disagree about the present, this file was written
 last and from evidence re-checked on 2026-10-02.
 
+## 2026-12-15 - `main` after merging `gm-mechanisms-wip` (read this first)
+
+On 2026-12-15, at the owner's instruction, branch `gm-mechanisms-wip` was
+merged into `main` (merge commit `07216a0`; the branch, at `5447d9e`, is
+kept). Everything from "State vocabulary" down is the 2026-10-02 snapshot,
+kept as written. Where it disagrees with this section, this section is
+current.
+
+- **What `main` now holds.** Phases 1-11 as before, plus the general
+  mechanisms GM-01..GM-15, the 2026-12-14 audit repairs D1-D8 (among them the
+  served page's sign-in, sessions, request-origin checks and scoped device
+  tokens), the closure findings N1-N4 and P11X-05, and the Phase 11 final
+  closure (ledger P11V, P11W, P11Y; `ARCHITECTURE.md` 56-58). The GM
+  mechanisms are IMPLEMENTED, INTEGRATED and RUNTIME VERIFIED at isolated
+  doors. None is PRODUCTION VERIFIED.
+- **Brain modes.** There are three, not two. HALF BRAIN has no model. LOCAL
+  MODEL is the small local model, verified by a real call. FULL BRAIN is a
+  vendor model; it is CREDENTIAL BLOCKED and has never been verified. Where
+  the text below calls the local model "Full Brain", P11V corrects it.
+- **Verified before the merge.** On the branch tip `5447d9e`, the full suite
+  on a copy without the owner's local files gave 9034 passed, 41 skipped,
+  0 failed. The served page at runtime passed 45/45 checks in Half Brain and
+  9/10 with the real local model; the tenth was the check's own wrong
+  expectation about the first turn. The merged tree's code is identical to
+  that tip; only documentation differs.
+- **Owner decisions still open.** P11X-05 is resolved in full. Still open:
+  retiring the two stale records in the production ledger
+  (`ecosystem alfred retire yes`, `ecosystem connection.reservablething
+  retire yes`); funding a vendor key; and the Phase 11 dispositions listed in
+  ledger P11Y, which formal Phase 11 closure waits for.
+- **Where to resume.** After the owner approves the P11Y dispositions, the
+  canonical order stands: Phase 13 -> 14 -> 15 -> 12, Phase 12 last. None of
+  these has started. Step 2 of "Where to resume" below (the GM sequence on
+  the branch) is done.
+
 ## State vocabulary
 
 Every claim below uses exactly one of these words, and they are not

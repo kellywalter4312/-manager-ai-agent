@@ -1,6 +1,9 @@
 # GM mechanisms — branch `gm-mechanisms-wip`
 
-**This branch is not merged into `main`, and nothing on it is production
+> **Merged into `main` on 2026-12-15** (merge commit `07216a0`). This file is
+> kept as the branch's record; `CURRENT_STATE.md` says what is true on `main`.
+
+**(As written before the merge:)** **This branch is not merged into `main`, and nothing on it is production
 verified.** `main` stays at the verified Phase 11 state (`f8892f5` + the
 current-state documentation). Whether and when this branch merges is the
 owner's decision.
