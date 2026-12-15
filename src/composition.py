@@ -106,7 +106,9 @@ from src.services.email.mailbox import Mailbox
 from src.services.identity.identity import AgentIdentity, load_identity
 from src.services.identity.presence import PresenceRegistry
 from src.services.identity.recording_session import RecordingSessionRegistry
+from src.services.artifacts.person_scope import PersonScopedArtifacts
 from src.services.artifacts.store import ArtifactStore
+from src.services.authority.resolver import Authority
 from src.services.memory.day import Calendar
 from src.services.memory.factory import (
     EMAIL_AGENT,
@@ -339,6 +341,12 @@ class Runtime:
     # with it, so every path that hears (transcription, media translation, the
     # capture pipeline) carries speakers. None only for a Runtime built by hand.
     speaker_separation: Any = None
+    # Phase 13, second milestone: who decides what a person other than the
+    # owner may do (src/services/authority) - people, the owner's grants and
+    # approvals, read from Settings. A door hands it to each request it admits
+    # for someone else; the owner's own requests never consult it. None only
+    # for a Runtime built by hand, where only what is a person's own is open.
+    authority: Any = None
 
     # ------------------------------------------------------------------
     # Named accessors for the one specialist this project ships.
@@ -597,7 +605,11 @@ def build_runtime(
         # fearing" reasoning every other construction here already
         # follows. Genuine writes only ever happen later, when a real
         # ArtifactProductionTool call actually creates or revises one.
-        artifacts=ArtifactStore(settings.artifacts_dir),
+        # Phase 13, second milestone: seen per person - every route to an
+        # artifact reaches only what the acting person owns or was granted
+        # (src/services/artifacts/person_scope.py). Still the one store.
+        artifacts=PersonScopedArtifacts(ArtifactStore(settings.artifacts_dir)),
+        authority=Authority.from_settings(settings),
         # Selected by name from settings.document_rendering, the
         # identical pattern celebration/avatar_provider above already
         # use - "simple_pdf" (real, local, zero external risk) is what

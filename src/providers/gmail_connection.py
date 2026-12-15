@@ -168,6 +168,16 @@ class GmailConnection(Connection):
 
         try:
             messages = self._mailbox.fetch(**fetch_kwargs)
+        except PermissionError as exc:
+            # Phase 13: this person may not read the mailbox - which says
+            # nothing about whether the account is reachable for anyone else.
+            return ConnectionResult(
+                operation=operation,
+                status=ConnectionStatus.UNAUTHORIZED,
+                detail=str(exc),
+                source=self.name,
+                executed_at=utc_now(),
+            )
         except MailboxError as exc:
             self._availability = Availability(state=AvailabilityState.UNAVAILABLE, reason=str(exc))
             return ConnectionResult(

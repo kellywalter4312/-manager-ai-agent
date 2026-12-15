@@ -191,6 +191,7 @@ from src.control_center.ecosystem_commands import MECHANISM_VERBS  # noqa: E402
 from src.services.access.door import AccessStore, DoorGate, host_headers  # noqa: E402
 from src.services.people import OWNER, PeopleRegistry, acting_person  # noqa: E402
 from src.services.people.acting import enter_acting, leave_acting  # noqa: E402
+from src.services.authority.resolver import Authority  # noqa: E402
 from src.services.audit.action_log import DEFAULT_ACTION_LOG_PATH, load_action_log, owner_state_writes  # noqa: E402
 from scripts.export_ui import render  # noqa: E402
 from src.config.settings import Settings  # noqa: E402
@@ -339,11 +340,12 @@ def _current_snapshot(system: LiveSystem) -> dict:
 
 def _member_view(data: dict) -> dict:
     """Phase 13: what a person other than the owner sees. Their own memories,
-    profile and room already are theirs; what is left out is what has no
-    person-level ownership yet - the artifacts, the Manager's activity history,
-    recordings and workspace panels - which are the owner's until they do."""
+    profile, room and - since the second milestone - artifacts already are
+    theirs (the artifact store shows each person their own and what was
+    granted). What is left out is what agents everyone shares hold: the
+    Manager's activity history, the shared recording session and workspace
+    panels, which stay the owner's."""
     data = dict(data)
-    data["artifacts"] = []
     history = data.get("history")
     if isinstance(history, dict):
         data["history"] = {**history, "events": [], "total_available": 0}
@@ -354,7 +356,8 @@ def _member_view(data: dict) -> dict:
     data["workspaces"] = [
         {**space, "panels": []} if isinstance(space, dict) else space for space in data.get("workspaces", ())
     ]
-    data["viewer"] = {"person": acting_person(), "scope": "member - resources without person ownership are the owner's"}
+    data["viewer"] = {"person": acting_person(),
+                      "scope": "member - your own things, and what the owner granted you"}
     return data
 
 
@@ -1878,8 +1881,11 @@ def route_session_state(principal) -> tuple[int, bytes, str]:
         body = {"authenticated": True, "as": "owner", "csrf": principal.session.csrf}
     elif principal.session is not None:
         # Phase 13: a person other than the owner, signed in with their own code.
+        from src.services.authentication import assurance_for
+
         body = {"authenticated": True, "as": principal.kind, "person": principal.person,
-                "role": principal.role, "csrf": principal.session.csrf}
+                "role": principal.role, "assurance": assurance_for(principal.methods).label,
+                "csrf": principal.session.csrf}
     else:
         body = {"authenticated": True, "as": principal.kind, "name": principal.name,
                 "scopes": sorted(principal.scopes)}
@@ -1903,10 +1909,18 @@ class SnapshotHandler(BaseHTTPRequestHandler):
         verdict = gate.check(method, self.path, self.headers)
         if verdict.allowed:
             self._principal = verdict.principal
-            # Phase 13: everything this request reaches runs for its person -
-            # left again in finish(), however the request ends.
-            if self._principal is not None and getattr(self, "_acting_token", None) is None:
-                self._acting_token = enter_acting(self._principal.person)
+            # Phase 13: everything this request reaches runs for its person,
+            # under the authority that decides for them and with the methods
+            # this request proved itself by - left again in finish(), however
+            # the request ends. Entered afresh for every request, never carried
+            # from an earlier one on the same connection.
+            if self._principal is not None:
+                earlier = getattr(self, "_acting_token", None)
+                if earlier is not None:
+                    self._acting_token = None
+                    leave_acting(earlier)
+                self._acting_token = enter_acting(self._principal.person, authority=gate.authority,
+                                                  methods=self._principal.methods, via="served")
             return True
         self.close_connection = True
         if verdict.redirect:
@@ -2156,7 +2170,8 @@ def build_door_gate(settings: Settings, *, host: str, port: int, https: bool = F
     with owner_state_writes("operator"):
         code = store.issue_owner_code() if (new_code or not store.has_owner_code()) else None
     gate = DoorGate(store=store, allowed_hosts=host_names_for(host, port, tls_hosts), secure=https,
-                    people=PeopleRegistry(settings.people_path, owner_profile_path=settings.profile_path))
+                    people=PeopleRegistry(settings.people_path, owner_profile_path=settings.profile_path),
+                    authority=Authority.from_settings(settings))
     return gate, code
 
 

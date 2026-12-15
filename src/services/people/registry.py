@@ -9,6 +9,10 @@ it always has.
 Each person's own files live under ``<people dir>/<person id>/`` - for now
 their profile, ``USER.md`` in the same form the owner's is written in. One
 person's profile is never another's: the owner's stays where it always was.
+
+No ceiling on how many people: the file is parsed once per change (cached
+against its modification stamp) and indexed by id, so the door's check on every
+request is a lookup, not a scan.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ class PeopleRegistry:
         self._owner_profile = Path(owner_profile_path)
         self._owner = Person(OWNER, owner_name, OWNER)
         self._lock = threading.Lock()
+        self._cache: "tuple[object, tuple[Person, ...], dict[str, Person]] | None" = None
 
     @property
     def path(self) -> Path:
@@ -44,22 +49,41 @@ class PeopleRegistry:
 
     # -- reading --------------------------------------------------------------
 
-    def _load(self) -> "list[Person]":
+    def _stamp(self) -> object:
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
+            stat = self._path.stat()
         except FileNotFoundError:
-            return []
-        if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
-            raise PersonError(f"{self._path} is not a people record this version can read")
-        return [Person.from_dict(p) for p in data.get("people", ())]
+            return None
+        return (stat.st_mtime_ns, stat.st_size)
+
+    def _read(self) -> "tuple[tuple[Person, ...], dict[str, Person]]":
+        stamp = self._stamp()
+        cached = self._cache
+        if cached is not None and cached[0] == stamp:
+            return cached[1], cached[2]
+        people: "tuple[Person, ...]" = ()
+        if stamp is not None:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
+                raise PersonError(f"{self._path} is not a people record this version can read")
+            people = tuple(Person.from_dict(p) for p in data.get("people", ()))
+        index = {p.person_id: p for p in people}
+        self._cache = (stamp, people, index)
+        return people, index
+
+    def _load(self) -> "list[Person]":
+        return list(self._read()[0])
 
     def all(self) -> "tuple[Person, ...]":
         """The owner first, then everyone added, revoked ones included."""
         with self._lock:
-            return (self._owner, *self._load())
+            return (self._owner, *self._read()[0])
 
     def get(self, person_id: str) -> "Person | None":
-        return next((p for p in self.all() if p.person_id == person_id), None)
+        if person_id == OWNER:
+            return self._owner
+        with self._lock:
+            return self._read()[1].get(person_id)
 
     def active(self, person_id: str) -> "Person | None":
         """The person, when they exist and are not revoked - else None."""
@@ -85,6 +109,7 @@ class PeopleRegistry:
         temporary = self._path.with_name(self._path.name + ".tmp")
         temporary.write_text(text, encoding="utf-8")
         os.replace(temporary, self._path)
+        self._cache = None
         record_owner_state_write("people")
 
     def add(self, person_id: str, name: str, role: str = MEMBER) -> Person:

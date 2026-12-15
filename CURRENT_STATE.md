@@ -6,7 +6,20 @@ chronological, and the full requirement record is in `REQUIREMENT_LEDGER.md`.
 Where they and this file disagree about the present, this file was written
 last and from evidence re-checked on 2026-10-02.
 
-## 2026-12-15 - Phase 13, first milestone (branch `phase13-person`, read this first)
+## 2026-12-15 - Phase 13, second milestone (branch `phase13-ownership`, read this first)
+
+Milestone 1 is merged and pushed (`main` = `origin/main` = `fb97285`). On the
+local branch `phase13-ownership` - not pushed or merged - resources have
+owners and the owner delegates: artifacts are owned and seen per person; the
+owner grants a person one agent, capability, tool, artifact, account or
+connection at a time (`people grant`), optionally expiring, needing the owner's
+approval per use, or needing a stronger sign-in; the one resolver decides at
+the agent, capability, tool and resource boundaries, so a specialist is never a
+way around it. Authentication methods are an open registry (sign-in codes,
+device tokens and the local machine built; passkeys and biometrics declared,
+not built). Two Milestone 1 defects were found and fixed. Ledger P13-M2.
+
+## 2026-12-15 - Phase 13, first milestone (branch `phase13-person`)
 
 The readiness repairs are merged and pushed (`main` = `origin/main` =
 `614a785`). On the local branch `phase13-person` - not pushed or merged - a

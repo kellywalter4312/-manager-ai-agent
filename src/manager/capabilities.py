@@ -582,6 +582,26 @@ class ManagerCapability:
     authority: str = "grantable"
     authority_reason: str = ""
     own_path: str = ""
+    # Phase 13, second milestone: how open this capability is to a *person*
+    # other than the installation's owner - a different axis from
+    # ``authority`` above, which says which *agents* may hold it. Read by the
+    # one authority check every dispatcher makes before a capability runs
+    # (src/services/authority/gates.py):
+    #
+    #   personal        every signed-in person, on their own things only -
+    #                   talking, their own memories and tasks, the clock
+    #   resource        open, because everything it reaches checks its own
+    #                   grants (a connection is granted connection by connection)
+    #   delegated       the default: it works with the owner's resources, so a
+    #                   person needs the owner's grant. A capability added later
+    #                   is closed to everyone but the owner until someone
+    #                   decides otherwise - least privilege by default
+    #   administrative  the owner's policy - never grantable
+    #
+    # Anything but the default must say why, like every other restriction or
+    # opening here.
+    person_access: str = "delegated"
+    person_access_reason: str = ""
     # Phase 11 closure: whether a *successful* run of this capability is the
     # whole of what the person asked - one governed record, lookup or act
     # (add a task, answer the date, remember a fact) rather than a step toward
@@ -657,6 +677,18 @@ class ManagerCapability:
             raise ValueError(
                 f"ManagerCapability '{self.name}' has authority {self.authority!r}; "
                 f"expected one of {', '.join(CAPABILITY_AUTHORITIES)}"
+            )
+        from src.services.authority.gates import DELEGATED_ACCESS, PERSON_ACCESS
+
+        if self.person_access not in PERSON_ACCESS:
+            raise ValueError(
+                f"ManagerCapability '{self.name}' has person_access {self.person_access!r}; "
+                f"expected one of {', '.join(PERSON_ACCESS)}"
+            )
+        if self.person_access != DELEGATED_ACCESS and not self.person_access_reason.strip():
+            raise ValueError(
+                f"ManagerCapability '{self.name}' declares person_access {self.person_access!r} but states "
+                "no reason - opening a capability to people, or closing it to all but the owner, says why"
             )
         if self.authority == AUTHORITY_MANAGER and not self.authority_reason.strip():
             raise ValueError(
@@ -1324,6 +1356,8 @@ ROSTER_REPORT = ManagerCapability(
     authority='manager',
     authority_reason="coordinating the other agents is the orchestrator's role - a specialist that could list or invite its peers would be a second Manager",
     name="roster_report",
+    person_access="personal",
+    person_access_reason="which agents exist is a fact about the system, not anyone's resource",
     self_contained=True,
     self_contained_reason=(
         "who is registered is a fact about this system, not work in any domain"
@@ -1534,6 +1568,8 @@ SELF_DESCRIPTION = ManagerCapability(
     # chosen so a total, repeatable order puts identity first for the one
     # kind of request that is unambiguously about identity.
     name="about_self",
+    person_access="personal",
+    person_access_reason="an agent describing itself - no one's resources",
     self_contained=True,
     self_contained_reason=(
         "the Manager describing itself; nobody else can answer for it"
@@ -1574,6 +1610,8 @@ CONVERSATIONAL_FLOOR = ManagerCapability(
     # Alfred's own handlers, never a competitor for one that already
     # claims part of the same message.
     name="small_talk",
+    person_access="personal",
+    person_access_reason="talking, which everyone signed in may do",
     self_contained=True,
     self_contained_reason=(
         "talking with the Manager is not work that could be handed to anyone"
@@ -2045,6 +2083,8 @@ def general_assistance_intent(task: Task, participants: Sequence[str] = ()) -> b
 
 GENERAL_ASSISTANCE = ManagerCapability(
     name="general_assistance",
+    person_access="personal",
+    person_access_reason="the Brain answering the person - any tool it would reach is checked at the tool",
     capabilities=frozenset(
         word for capability in GENERAL_CAPABILITIES for word in capability.words
     ),
@@ -2247,6 +2287,8 @@ OPEN_CONVERSATION = ManagerCapability(
     authority='every_agent',
     own_path="CognitiveAgent.general_conversation - the agent's own Brain",
     name="open_conversation",
+    person_access="personal",
+    person_access_reason="talking - the Brain answers the person, and any tool it would reach is checked at the tool",
     anywhere=True,
     # Kinds of interaction, never subjects - the same discipline
     # GeneralCapability's own docstring states: no entry here for a car, a
@@ -2590,6 +2632,8 @@ def recall_memory(request: CapabilityRequest) -> TaskResult:
 FORGET = ManagerCapability(
     authority='every_agent',
     name="forget",
+    person_access="personal",
+    person_access_reason="the person's own memories - the store reaches only their own",
     self_contained=True,
     self_contained_reason=(
         "removes from this Manager's own memory store"
@@ -2611,6 +2655,8 @@ FORGET = ManagerCapability(
 RECALL_MEMORY = ManagerCapability(
     authority='every_agent',
     name="recall_memory",
+    person_access="personal",
+    person_access_reason="the person's own memories - the store shows each person only their own",
     self_contained=True,
     self_contained_reason=(
         "reads this Manager's own memory store"
@@ -3252,6 +3298,8 @@ CORRECT_MEMORY = ManagerCapability(
     authority='manager',
     authority_reason='writes the one canonical record of the person, which only the Manager writes - every specialist reads it (personal_context_reply) and keeps its own memory',
     name="correct_memory",
+    person_access="personal",
+    person_access_reason="the person's own memories - the store reaches only their own",
     self_contained=True,
     self_contained_reason=(
         "corrects this Manager's own memory store"
@@ -6788,6 +6836,8 @@ CREATE_TASK = ManagerCapability(
     authority='every_agent',
     own_path="CognitiveAgent.workspace_task_reply - the agent's own task board",
     name="create_task",
+    person_access="personal",
+    person_access_reason="the person's own task board - tasks are their own memory records",
     self_contained=True,
     self_contained_reason=(
         "the person's own task board, which this Manager governs"
@@ -6849,6 +6899,8 @@ LIST_TASKS = ManagerCapability(
     authority='every_agent',
     own_path="CognitiveAgent.workspace_task_reply - the agent's own task board",
     name="list_tasks",
+    person_access="personal",
+    person_access_reason="the person's own task board - tasks are their own memory records",
     self_contained=True,
     self_contained_reason=(
         "the person's own task board, which this Manager governs"
@@ -6944,6 +6996,8 @@ COMPLETE_TASK = ManagerCapability(
     authority='every_agent',
     own_path="CognitiveAgent.workspace_task_reply - the agent's own task board",
     name="complete_task",
+    person_access="personal",
+    person_access_reason="the person's own task board - tasks are their own memory records",
     self_contained=True,
     self_contained_reason=(
         "the person's own task board, which this Manager governs"
@@ -7022,6 +7076,8 @@ REOPEN_TASK = ManagerCapability(
     authority='every_agent',
     own_path="CognitiveAgent.workspace_task_reply - the agent's own task board",
     name="reopen_task",
+    person_access="personal",
+    person_access_reason="the person's own task board - tasks are their own memory records",
     self_contained=True,
     self_contained_reason=(
         "the person's own task board, which this Manager governs"
@@ -7094,6 +7150,8 @@ UPDATE_TASK = ManagerCapability(
     authority='every_agent',
     own_path="CognitiveAgent.workspace_task_reply - the agent's own task board",
     name="update_task",
+    person_access="personal",
+    person_access_reason="the person's own task board - tasks are their own memory records",
     self_contained=True,
     self_contained_reason=(
         "the person's own task board, which this Manager governs"
@@ -7242,6 +7300,8 @@ TEMPORAL_DERIVATION = ManagerCapability(
     authority='manager',
     authority_reason="works on the person's own calendar, commitments and records kept in the Manager's memory - run for a specialist it would start a second, disconnected copy in that specialist's memory",
     name="temporal_derivation",
+    person_access="personal",
+    person_access_reason="arithmetic over the person's own dated facts and the clock",
     self_contained=True,
     self_contained_reason=(
         "arithmetic over dated facts in this Manager's memory and the clock"
@@ -7456,6 +7516,8 @@ def current_datetime(request: CapabilityRequest) -> TaskResult:
 CURRENT_DATETIME = ManagerCapability(
     authority='every_agent',
     name="current_datetime",
+    person_access="personal",
+    person_access_reason="the clock - no one's resources",
     self_contained=True,
     self_contained_reason=(
         "the clock - deterministic, and nothing a domain expert answers better"
@@ -7508,6 +7570,8 @@ def arithmetic(request: CapabilityRequest) -> TaskResult:
 ARITHMETIC = ManagerCapability(
     authority="every_agent",
     name="arithmetic",
+    person_access="personal",
+    person_access_reason="exact arithmetic - no one's resources",
     self_contained=True,
     self_contained_reason="exact arithmetic - deterministic, and nothing a domain expert answers better",
     completes_request=True,
@@ -7753,6 +7817,8 @@ MILESTONE_RECOGNITION = ManagerCapability(
     authority='manager',
     authority_reason="works on the person's own calendar, commitments and records kept in the Manager's memory - run for a specialist it would start a second, disconnected copy in that specialist's memory",
     name="milestone_recognition",
+    person_access="personal",
+    person_access_reason="a preference and a record in the person's own memories",
     self_contained=True,
     self_contained_reason=(
         "a preference and a record this Manager holds"
@@ -8303,6 +8369,8 @@ PERSONAL_RECURRING_EVENTS = ManagerCapability(
     authority='manager',
     authority_reason="works on the person's own calendar, commitments and records kept in the Manager's memory - run for a specialist it would start a second, disconnected copy in that specialist's memory",
     name="personal_recurring_events",
+    person_access="personal",
+    person_access_reason="dated facts in the person's own memories",
     self_contained=True,
     self_contained_reason=(
         "dated personal facts in this Manager's own memory"
@@ -9014,6 +9082,8 @@ def connected_action(request: CapabilityRequest) -> TaskResult:
 
 CONNECTED_ACTION = ManagerCapability(
     name="connected_action",
+    person_access="resource",
+    person_access_reason="it only operates connections, and each connection checks its own grants for every operation",
     self_contained=True,
     self_contained_reason=(
         "reaches a connection this Manager itself is equipped with"
@@ -10552,6 +10622,8 @@ def translate(request: CapabilityRequest) -> TaskResult:
 
 TRANSLATE = ManagerCapability(
     name="translate",
+    person_access="personal",
+    person_access_reason="the Brain translating what the person said - no one's resources",
     capabilities=frozenset({"translate", "language"}),
     handle=translate,
     description=(
@@ -11033,6 +11105,8 @@ PERSONAL_GUIDANCE = ManagerCapability(
     authority='manager',
     authority_reason="works on the person's own calendar, commitments and records kept in the Manager's memory - run for a specialist it would start a second, disconnected copy in that specialist's memory",
     name="personal_guidance",
+    person_access="personal",
+    person_access_reason="care and a pointer to real help - never withheld from anyone",
     self_contained=True,
     self_contained_reason=(
         "carries the crisis path select_capability already routes ahead of everything else; it must never leave the Manager"
@@ -11505,6 +11579,8 @@ READ_BACK = ManagerCapability(
     authority='manager',
     authority_reason="works on the person's own calendar, commitments and records kept in the Manager's memory - run for a specialist it would start a second, disconnected copy in that specialist's memory",
     name="read_back",
+    person_access="personal",
+    person_access_reason="notes kept in the person's own memories",
     self_contained=True,
     self_contained_reason=(
         "reads back notes this Manager itself kept"
@@ -12295,6 +12371,8 @@ PERSONAL_CONTEXT = ManagerCapability(
     authority='manager',
     authority_reason='writes the one canonical record of the person, which only the Manager writes - every specialist reads it (personal_context_reply) and keeps its own memory',
     name="personal_context",
+    person_access="personal",
+    person_access_reason="the person's own context, from their own profile and memories",
     self_contained=True,
     self_contained_reason=(
         "the person's own context, as this Manager holds it"
@@ -13055,6 +13133,8 @@ ENTITY_GROUPS = ManagerCapability(
 
 SENSITIVITY_RULES = ManagerCapability(
     name="sensitivity_rules",
+    person_access="administrative",
+    person_access_reason="the owner's policy over every agent's information",
     capabilities=frozenset({"sensitivity_rules"}),
     handle=sensitivity_rules,
     description=(
@@ -13093,6 +13173,8 @@ SPATIAL_MODEL = ManagerCapability(
 
 CAPTURE_POLICY = ManagerCapability(
     name="capture_policy",
+    person_access="administrative",
+    person_access_reason="the owner's policy over every capture",
     capabilities=frozenset({"capture_policy"}),
     handle=capture_policy,
     description=(
@@ -13141,6 +13223,8 @@ SPEAKER_SEPARATION = ManagerCapability(
 
 DEPLOYMENT = ManagerCapability(
     name="deployment",
+    person_access="administrative",
+    person_access_reason="publishes to the owner's declared destinations",
     capabilities=frozenset({"deployment"}),
     handle=deployment,
     description=(

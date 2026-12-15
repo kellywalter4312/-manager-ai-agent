@@ -171,6 +171,15 @@ class ToolSet:
                 f"(available: {available})",
             )
 
+        # Phase 13, second milestone: may the person this request runs for use
+        # this tool? The owner always may; anyone else under a capability the
+        # owner granted them, or a grant on the tool itself.
+        from src.services.authority.gates import tool_refusal
+
+        refused = tool_refusal(requested)
+        if refused:
+            return ToolResult.rejected(requested, refused)
+
         problem = tool.spec.validate(arguments or {})
         if problem is not None:
             return ToolResult.rejected(requested, problem)

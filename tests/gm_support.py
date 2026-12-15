@@ -101,6 +101,8 @@ def settings_for(tmp_path: Path, **overrides) -> Settings:
         ecosystem_dir=str(tmp_path / "ecosystem"), memory_dir=str(tmp_path / "memory"),
         access_path=str(tmp_path / "access" / "door.json"),
         people_path=str(tmp_path / "people" / "people.json"),
+        grants_path=str(tmp_path / "people" / "grants.json"),
+        approvals_path=str(tmp_path / "people" / "approvals.json"),
         # P11X-05: the same leaves isolate_owner_state patches, now carried by
         # Settings - the build binds them, conftest restores them after.
         governed_config_path=str(tmp_path / _LEAVES["DEFAULT_CONFIG_PATH"]),

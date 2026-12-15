@@ -13844,3 +13844,62 @@ has a room; resources that do not yet have an owning person (artifacts,
 projects, live views, recordings, devices, credentials, administration) remain
 the owner's. Giving them owners is the next milestone, after which members
 reach their own.
+
+
+---
+
+## 61. Phase 13, second milestone: ownership, delegated authority and authentication (2026-12-15, branch `phase13-ownership`)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P13-M2.)*
+
+**Owner-centred, not owner-only.** The installation's owner is Alfred's primary
+authority. Other people are served within boundaries the owner draws one thing
+at a time: an agent, a capability, a tool, an artifact, an account, a
+connection - each a *scope* (`src/services/authority/scope.py`), each granted
+with its operations, an optional expiry, an optional per-use approval and an
+optional minimum authentication strength. Nobody else administers; nobody
+inherits the owner's identity, memory or authority by being allowed one thing.
+
+**Six concepts, kept apart.** Recognising someone (a hint, never proof),
+authenticating them (methods that verify, with an assurance level), owning a
+resource (whose it is), authorizing an operation (what this person may do
+now), approving one use (the owner's yes) and the acting principal (whose
+authority a request runs under) each live in their own place. Proving who you
+are never decides what you may do; owning a thing is not being granted it, and
+using a thing under a grant never makes it yours.
+
+**One resolver, four boundaries.** Every decision is
+`Authority.decide(person, scope, operation)`, in one order: the owner; an
+active person; administration (never granted); the person's own resource;
+what is open by nature; a grant, its assurance, its approval; otherwise no.
+It is asked at the four places work can reach anything - handing work to an
+agent (`ManagerAgent.take_action`), running a capability (both dispatchers and
+every agent's own routes), invoking a tool (`ToolSet.invoke`) and touching a
+resource (the artifact store, the mailbox, each connection). Because the
+resources check themselves, a route nobody anticipated still meets the rule.
+
+**The authority travels with the request.** The door builds an
+`ActingContext` - the person, the authority deciding for them, the methods
+this request verified - and everything the request reaches reads it. A
+specialist working for a member works under the member's authority, so the
+specialist is never a way around it.
+
+**Capabilities say how open they are.** `ManagerCapability.person_access` is
+personal, resource, delegated or administrative, with a reason for anything
+but the default. The default is delegated: a capability added tomorrow is
+closed to everyone but the owner until someone decides otherwise.
+
+**Authentication is an open registry.** Methods declare their factor, the
+assurance they can confer and what they keep. Three are built; passkeys,
+device biometrics, face, voice, iris, behavioural signals, one-time codes and
+recovery codes are declared with what they need and where they are planned -
+extension points that cannot verify anything until built. Biometrics are
+planned through the person's own device, never collected here.
+
+**Growth without ceilings.** Nothing limits how many people or grants exist;
+records are read once per change and indexed; a sign-in hashes one code, not
+everyone's. Replacing the Brain provider - tested from Half Brain to the
+local model - leaves people, grants, owners and Alfred's identity as they were;
+the same holds by construction for the visual environment and every other
+provider, because people, grants and owners live in their own stores, not in
+any provider.

@@ -73,6 +73,7 @@ from src.manager.brain import BrainDecision, ManagerBrain, NullBrain
 from src.manager.delegation import (
     DELEGATED_BY_KEY,
     DELEGATION_OF_KEY,
+    ON_BEHALF_OF_KEY,
     DelegatedWork,
     delegation_request,
 )
@@ -501,6 +502,13 @@ class ManagerAgent:
         agent = self.registry.get(agent_name)
         if agent is None:
             return True
+        # Phase 13: a specialist the person may not work with is not chosen
+        # for them by word overlap - the Manager takes the request, and his own
+        # capability check says honestly what is and is not open to them.
+        from src.services.authority.gates import agent_refusal
+
+        if agent_refusal(agent.name, record=False):
+            return False
         handler = getattr(agent, "_capability_handler", None)
         unauthorised = getattr(handler, "unauthorised_reason", None)
         if not callable(unauthorised):
@@ -577,9 +585,14 @@ class ManagerAgent:
         if agent is None:
             return TaskResult.no_agent(task, error=f"Agent '{handed.target}' is not registered.")
         own = self.own_skills.name if self.own_skills is not None else "manager"
+        from src.services.people.acting import acting_person
+        from src.services.people.person import OWNER
+
+        person = acting_person()
         inner = Task(
             description=handed.work,
-            payload={**task.payload, DELEGATED_BY_KEY: own, DELEGATION_OF_KEY: task.id},
+            payload={**task.payload, DELEGATED_BY_KEY: own, DELEGATION_OF_KEY: task.id,
+                     **({ON_BEHALF_OF_KEY: person} if person != OWNER else {})},
         )
         decision = RoutingDecision(
             agent_name=agent.name, score=1, reason="handed over at the person's request"
@@ -616,6 +629,15 @@ class ManagerAgent:
             # later has a working board with no change here. The Manager's own
             # board is its task capabilities, reached through execute().
             if agent is not self.own_skills:
+                # Phase 13, second milestone: may the person this request runs
+                # for work with this agent at all? Every routed, addressed and
+                # handed-over piece of work passes here. The Manager himself is
+                # everyone's; a specialist is the owner's unless granted.
+                from src.services.authority.gates import agent_refusal
+
+                refused = agent_refusal(agent.name)
+                if refused:
+                    return TaskResult.failure(task, agent_name=agent.name, error=refused)
                 if self._workspace_navigation is not None:
                     moved = self._workspace_navigation(agent.name, task)
                     if isinstance(moved, TaskResult):

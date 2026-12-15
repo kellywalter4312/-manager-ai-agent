@@ -77,13 +77,16 @@ PUBLIC_ROUTES: "tuple[tuple[str, str], ...]" = (
     ("POST", "/session/end"),
 )
 
-# Phase 13: what a person other than the installation's owner may reach in this
-# milestone - the page, talking, hearing a reply and translating text. Their
-# memories, profile and room are their own (person-scoped); everything else the
-# page offers - administrative commands, the owner's status and action log,
-# artifacts, projects, live views, anchors, recordings, uploads - belongs to
-# resources that do not have person-level ownership yet, so it is the owner's
-# alone until it does (least privilege; ledger P13-M1).
+# Phase 13: what a person other than the installation's owner may reach - the
+# page, talking, hearing a reply, translating text (ledger P13-M1), and since
+# the second milestone their own files: uploading one, and opening an artifact
+# or project file. Artifacts are owned per person, and the store behind those
+# routes shows each person only their own and what the owner granted them
+# (src/services/artifacts/person_scope.py), so the route is open and the
+# resource decides. Still the owner's alone: administrative commands, the
+# owner's status and action log, live views, anchors, the shared recording
+# session, avatar/voice/environment changes and workspace moves - which change
+# agents everyone shares (ledger P13-M2).
 # Exact routes - never the prefix rule ``_route_matches`` applies to a path
 # ending in "/", which would make the page root "/" admit every GET.
 MEMBER_ROUTES: "frozenset[tuple[str, str]]" = frozenset({
@@ -92,9 +95,11 @@ MEMBER_ROUTES: "frozenset[tuple[str, str]]" = frozenset({
     ("POST", "/message"),
     ("POST", "/speech"),
     ("POST", "/translate/text"),
+    ("POST", "/upload"),
 })
-# The page's own static assets, by prefix.
-MEMBER_PREFIXES: "tuple[tuple[str, str], ...]" = (("GET", "/vendor/"),)
+# The page's own static assets, and a person's own artifact and project files.
+MEMBER_PREFIXES: "tuple[tuple[str, str], ...]" = (
+    ("GET", "/vendor/"), ("GET", "/artifact/"), ("GET", "/project/"))
 
 
 def _member_may(method: str, path: str) -> bool:
@@ -131,6 +136,14 @@ def _new_code() -> str:
 
 def _hash_code(code: str, salt: bytes) -> str:
     return hashlib.pbkdf2_hmac("sha256", normalise_code(code).encode("utf-8"), salt, _PBKDF2_ROUNDS).hex()
+
+
+def _lookup_key(code: str) -> str:
+    """Which stored code to check a typed one against - a fast, unsalted
+    digest, so signing in costs one slow hash however many people there are.
+    Safe to keep: a code is 100 random bits, far beyond guessing from a
+    digest; the salted slow hash beside it is still what is verified."""
+    return hashlib.sha256(b"door-code-lookup-v1:" + normalise_code(code).encode("utf-8")).hexdigest()
 
 
 class AccessError(ValueError):
@@ -203,7 +216,7 @@ class AccessStore:
         with self._lock:
             data = self._load()
             data.setdefault("people", {})[person_id] = {"salt": salt.hex(), "hash": _hash_code(code, salt),
-                                                        "issued_at": _now_iso()}
+                                                        "lookup": _lookup_key(code), "issued_at": _now_iso()}
             self._save(data)
         return code
 
@@ -228,7 +241,12 @@ class AccessStore:
             return OWNER
         with self._lock:
             people = dict(self._load().get("people", {}))
-        for person_id, entry in people.items():
+        lookup = _lookup_key(str(code))
+        # One candidate by its lookup key; a code issued before lookup keys
+        # existed (Phase 13 M1) is still checked, among those alone.
+        candidates = [(p, e) for p, e in people.items() if e.get("lookup") == lookup] or [
+            (p, e) for p, e in people.items() if not e.get("lookup")]
+        for person_id, entry in candidates:
             given = _hash_code(str(code), bytes.fromhex(entry.get("salt", "")))
             if hmac.compare_digest(given, entry.get("hash", "")):
                 return person_id
@@ -311,6 +329,9 @@ class DoorSession:
     # Phase 13: whose session this is, and the role they signed in with.
     person: str = OWNER
     role: str = OWNER
+    # Phase 13 M2: the authentication methods that opened it
+    # (src/services/authentication) - a sign-in code, today.
+    methods: "tuple[str, ...]" = ("access_code",)
 
 
 class SessionBook:
@@ -399,6 +420,9 @@ class Principal:
     # door sets the acting person from this for the whole request.
     person: str = OWNER
     role: str = OWNER
+    # Phase 13 M2: how this request proved who it is - the authentication
+    # methods it presented, never a recognition signal.
+    methods: "tuple[str, ...]" = ()
 
 
 @dataclass(frozen=True)
@@ -449,6 +473,10 @@ class DoorGate:
     # Phase 13: who exists and in what role (src/services/people/registry.py).
     # None - a gate built before people were modelled - admits the owner only.
     people: Any = None
+    # Phase 13 M2: who decides what each admitted person may do
+    # (src/services/authority). Handed to every request the gate admits for
+    # someone other than the owner; None - only what is theirs by nature.
+    authority: Any = None
 
     def _role_of(self, person: str) -> "str | None":
         """The role of an active person, or None (unknown, revoked, or no
@@ -507,7 +535,8 @@ class DoorGate:
             if not _route_matches(method, path_only, permitted):
                 return Verdict(False, 403, f"device '{device['name']}' is not authorised for {method} {path_only}")
             return Verdict(True, principal=Principal("device", device["name"], scopes,
-                                                     person=device["person"], role=device_role))
+                                                     person=device["person"], role=device_role,
+                                                     methods=("device_token",)))
 
         principal = self._session_principal(headers)
         if principal is None:
@@ -533,13 +562,14 @@ class DoorGate:
         if session is None:
             return None
         if session.person == OWNER:
-            return Principal("owner", "owner", frozenset(DEVICE_SCOPES), session)
+            return Principal("owner", "owner", frozenset(DEVICE_SCOPES), session, methods=session.methods)
         role = self._role_of(session.person)
         if role is None:
             # Revoked (or gone) since signing in: signed out from here on.
             self.sessions.close(session.session_id)
             return None
-        return Principal("person", session.person, frozenset(), session, person=session.person, role=role)
+        return Principal("person", session.person, frozenset(), session, person=session.person, role=role,
+                         methods=session.methods)
 
     # -- signing in and out -------------------------------------------------
 
@@ -555,8 +585,10 @@ class DoorGate:
         self.throttle.succeeded(client)
         session = self.sessions.open(person, role)
         if person == OWNER:
-            return Verdict(True, principal=Principal("owner", "owner", frozenset(DEVICE_SCOPES), session)), session
-        return Verdict(True, principal=Principal("person", person, frozenset(), session, person=person, role=role)), session
+            return Verdict(True, principal=Principal("owner", "owner", frozenset(DEVICE_SCOPES), session,
+                                                     methods=session.methods)), session
+        return Verdict(True, principal=Principal("person", person, frozenset(), session, person=person, role=role,
+                                                 methods=session.methods)), session
 
     def sign_out(self, headers: Mapping[str, str]) -> None:
         self.sessions.close(cookie_value(headers, SESSION_COOKIE))

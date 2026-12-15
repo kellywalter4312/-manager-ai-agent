@@ -52,6 +52,7 @@ from src.manager.capabilities import (
     select_capability,
 )
 from src.manager.governance import GovernanceLog
+from src.services.authority.gates import capability_authority, confirmation_refusal
 from src.manager.recognition import Recognition, recognise
 from src.providers.celebration import CelebrationProvider, CelebrationReaction
 from src.providers.connection_resolver import ConnectionResolver
@@ -865,6 +866,12 @@ class ManagerSkills(BaseAgent):
         # already have one level up in `ManagerAgent.decide`.
         if self._answers_what_is_in_progress(task):
             capability = OPEN_CONVERSATION
+            # Phase 13: a "yes" executes what was raised earlier - only while
+            # the person still holds the capability it was raised under.
+            stale = confirmation_refusal(self._activity_sessions.pending_confirmation(self.name), self._capabilities)
+            if stale:
+                self._activity_sessions.clear_confirmation(self.name)
+                return TaskResult.failure(task, self.name, stale)
         elif self._names_equipped_connection(task.description):
             # A declared website or service named in the request is reached
             # through the one governed connected_action capability - unless a
@@ -898,7 +905,7 @@ class ManagerSkills(BaseAgent):
             refusal = scope(self.name, (capability.name, *sorted(capability.capabilities)))
             if refusal:
                 return TaskResult.failure(task, self.name, refusal)
-        result = capability.handle(
+        request = (
             CapabilityRequest(
                 task=task,
                 identity=self._identity,
@@ -938,6 +945,13 @@ class ManagerSkills(BaseAgent):
                 capability_facts=self.capability_facts,
             )
         )
+        # Phase 13, second milestone: may the person this request runs for use
+        # this capability? The one check every dispatcher makes
+        # (src/services/authority/gates.py) - the owner always may.
+        with capability_authority(capability) as decision:
+            if not decision.allowed:
+                return TaskResult.failure(task, self.name, decision.reason)
+            result = capability.handle(request)
         # Pre-Stage-9 Campaign 10 (CON-04): a pending confirmation or
         # clarification is resolved through open conversation on behalf of the
         # capability that raised it - the trail names the one that answered.

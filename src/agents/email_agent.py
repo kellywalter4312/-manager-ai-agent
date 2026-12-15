@@ -399,6 +399,11 @@ class EmailAgent(CognitiveAgent):
 
         try:
             messages = self._mailbox.fetch(limit=limit)
+        except PermissionError as exc:
+            # Phase 13: the person asking may not read this mailbox - said as
+            # it is, not as the mailbox failing.
+            log.info("mailbox refused for this person: %s", exc)
+            return TaskResult.failure(task, self._name, str(exc))
         except MailboxError as exc:
             # A mailbox failure is an expected outcome, not a bug: report it as
             # a failed task rather than letting it escape to the Manager.

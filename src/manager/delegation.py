@@ -39,6 +39,10 @@ from src.core.contracts import tokenize
 # reads the result - can see who handed the work over and from which request.
 DELEGATED_BY_KEY = "delegated_by"
 DELEGATION_OF_KEY = "delegation_of"
+# Phase 13: whose authority the delegated work runs under, when it is not the
+# installation owner's - evidence on the task itself; the authority travels
+# with the request (src/services/people/acting.py).
+ON_BEHALF_OF_KEY = "on_behalf_of"
 
 # "ask/tell/get X to <work>" need the "to": "tell X about Y" is talking about
 # somebody, and "ask X about Y" is a question, not a hand-over. "have X <work>"

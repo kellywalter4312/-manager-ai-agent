@@ -370,6 +370,12 @@ class Settings:
     # <dir>/<person id>/. Absent until someone is added: a single-owner
     # installation never writes it.
     people_path: str = "data/people/people.json"
+    # Phase 13, second milestone: what the owner has granted people other than
+    # themselves (scoped, expiring, revocable), and the owner's one-use
+    # approvals for grants that ask for them. Both absent until the owner
+    # grants something.
+    grants_path: str = "data/people/grants.json"
+    approvals_path: str = "data/people/approvals.json"
     # P11X-05 (closed 2026-12-14): the owner-state locations that used to be
     # module-level defaults only. The defaults are exactly the paths every
     # installation already writes to, so existing persistence is found where
