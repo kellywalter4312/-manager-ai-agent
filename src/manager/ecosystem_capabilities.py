@@ -327,10 +327,13 @@ def _watch_names() -> "list[str]":
     ecosystem = bound_ecosystem()
     if ecosystem is None:
         return []
+    from src.services.authority.initiator import may_see
+
     try:
         names = set()
         for watch in ecosystem.watches.all():
-            names.update({watch.entity, watch.connection, watch.watch_id})
+            if may_see(watch.initiator):
+                names.update({watch.entity, watch.connection, watch.watch_id})
         return sorted(names)
     except Exception:  # noqa: BLE001
         return []
@@ -600,10 +603,12 @@ def _clean_subject(phrase: str) -> str:
 
 
 def _known_monitoring_names() -> "list[str]":
+    from src.services.authority.initiator import may_see
+
     ecosystem = bound_ecosystem()
     names = set(_condition_subject_names())
     try:
-        names |= {w.entity for w in ecosystem.watches.all()} | {c.entity for c in ecosystem.conditions.all()}
+        names |= {w.entity for w in ecosystem.watches.all() if may_see(w.initiator)} | {c.entity for c in ecosystem.conditions.all()}
     except Exception:  # noqa: BLE001 - a claim never fails the request
         pass
     return sorted(n for n in names if n)
@@ -1378,7 +1383,10 @@ def _widgets_for(request: Any, text: str) -> "tuple[list[dict], list[str]]":
     widgets: list[dict] = []
     notes: list[str] = []
     ecosystem = bound_ecosystem()
-    watched_entities = {w.entity: w for w in ecosystem.watches.all()} if ecosystem is not None else {}
+    from src.services.authority.initiator import may_see
+
+    watched_entities = ({w.entity: w for w in ecosystem.watches.all() if may_see(w.initiator)}
+                        if ecosystem is not None else {})
     for name in _bound_subjects(text):
         if name in _group_names():
             widgets.append({"kind": "group", "group": name})
@@ -2564,10 +2572,11 @@ def _task_titles() -> "list[str]":
     ecosystem = bound_ecosystem()
     if ecosystem is None:
         return []
+    from src.services.authority.initiator import may_see
     from src.services.supervision.tasks import TaskRegistry
 
     try:
-        return [t.title for t in TaskRegistry(ecosystem.root).all()]
+        return [t.title for t in TaskRegistry(ecosystem.root).all() if may_see(t.initiator)]
     except Exception:  # noqa: BLE001
         return []
 

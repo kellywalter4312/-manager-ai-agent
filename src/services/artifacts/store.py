@@ -120,12 +120,20 @@ class Artifact:
     type: str
     owner_agent: str
     versions: tuple[ArtifactVersion, ...]
+    # Phase 13, second milestone: the *person* this artifact belongs to - the
+    # one whose request made it - as distinct from ``owner_agent``, the agent
+    # that produced it. Empty, and absent from the file, for the installation's
+    # owner: every artifact made before people were modelled is theirs, in its
+    # old shape. Set once, at creation; revising never changes it - a delegate
+    # who revises a document does not come to own it.
+    person: str = ""
 
     def __post_init__(self) -> None:
         if not self.artifact_id.strip():
             raise ArtifactError("an Artifact must have a real artifact_id")
         if not self.versions:
             raise ArtifactError("an Artifact must have at least one version")
+        object.__setattr__(self, "person", str(self.person or "").strip())
 
     @property
     def latest(self) -> ArtifactVersion:
@@ -136,6 +144,7 @@ class Artifact:
             "artifact_id": self.artifact_id,
             "type": self.type,
             "owner_agent": self.owner_agent,
+            **({"person": self.person} if self.person else {}),
             "versions": [v.to_dict() for v in self.versions],
         }
 
@@ -146,6 +155,7 @@ class Artifact:
             type=str(data["type"]),
             owner_agent=str(data["owner_agent"]),
             versions=tuple(ArtifactVersion.from_dict(v) for v in data["versions"]),
+            person=str(data.get("person") or ""),
         )
 
 
@@ -229,8 +239,15 @@ class ArtifactStore:
             error=error,
             related_artifact_ids=related_artifact_ids,
         )
+        # Phase 13: the person whose request made it (src/services/people/acting.py)
+        # - written only when that is not the installation's owner.
+        from src.services.people.acting import acting_person
+        from src.services.people.person import OWNER
+
+        person = acting_person()
         artifact = Artifact(
-            artifact_id=artifact_id, type=type.strip(), owner_agent=owner_agent, versions=(version,)
+            artifact_id=artifact_id, type=type.strip(), owner_agent=owner_agent, versions=(version,),
+            person="" if person == OWNER else person,
         )
         self._artifacts[artifact_id] = artifact
         self._save()
@@ -273,6 +290,7 @@ class ArtifactStore:
             type=existing.type,
             owner_agent=existing.owner_agent,
             versions=existing.versions + (new_version,),
+            person=existing.person,
         )
         self._artifacts[existing.artifact_id] = revised
         self._save()

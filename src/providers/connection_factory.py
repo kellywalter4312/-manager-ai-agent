@@ -256,7 +256,14 @@ def build_all_connections(
         if built is not None:
             connections[name] = built
 
-    return ConnectionResolver(connections, default_name)
+    # Phase 13, second milestone: every connection an agent is equipped with is
+    # the installation owner's, operated by anyone else only under the owner's
+    # grant - checked where an operation actually happens
+    # (src/providers/authorised_connection.py).
+    from src.providers.authorised_connection import AuthorisedConnection
+
+    return ConnectionResolver({name: AuthorisedConnection(connection, name)
+                               for name, connection in connections.items()}, default_name)
 
 
 def _build_site(name: str) -> "Connection | None":

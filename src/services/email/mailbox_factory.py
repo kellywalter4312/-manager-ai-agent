@@ -62,4 +62,9 @@ def build_mailbox(settings: Settings) -> Mailbox:
 
     mailbox = builder(settings)
     logger.info("mailbox ready: %s (%s)", settings.mailbox, type(mailbox).__name__)
-    return mailbox
+    # Phase 13, second milestone: the mailbox is the installation owner's
+    # account - read by anyone else only under the owner's grant, whichever
+    # route reaches it (src/services/email/authorised.py).
+    from src.services.email.authorised import AuthorisedMailbox
+
+    return AuthorisedMailbox(mailbox)

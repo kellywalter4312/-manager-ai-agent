@@ -104,9 +104,15 @@ def open_discussion(
     agent already in the room. Everyone who is a person in the room is a member
     too, so what they say during the discussion becomes part of it.
 
+    Someone the acting person may not work with is never among them (final
+    integrated review): a discussion reaches a specialist's own runtime, so it
+    meets the same question as any other work with them - ``not_open_to_person``
+    says why for each. When nobody is left, that reason is the answer.
+
     Returns the discussion and the names that could not be resolved."""
     room = session.conversation
     chair = chair_of(manager)
+    closed = not_open_to_person(manager, session, speakers)
     unknown: list[str] = []
     agents: list[str] = []
     if speakers:
@@ -116,6 +122,8 @@ def open_discussion(
                 if agent is None:
                     unknown.append(str(name))
                 continue
+            if agent.name in closed:
+                continue
             if not room.has(agent.name):
                 room.join(Participant(agent.name, ParticipantKind.AGENT))
             if agent.name not in agents:
@@ -123,8 +131,10 @@ def open_discussion(
     else:
         agents = [
             p.name for p in room.agents
-            if p.name != chair and manager.registry.get(p.name) is not None
+            if p.name != chair and manager.registry.get(p.name) is not None and p.name not in closed
         ]
+    if not agents and closed:
+        raise DiscussionError(" ".join(closed.values()))
     if not agents:
         raise DiscussionError(
             "there is nobody else here to discuss it with - invite someone first, "
@@ -136,6 +146,27 @@ def open_discussion(
     except ConversationError as exc:
         raise DiscussionError(str(exc)) from exc
     return discussion, tuple(unknown)
+
+
+def not_open_to_person(
+    manager: ManagerAgent, session: Session, speakers: "Sequence[str] | None" = None
+) -> "dict[str, str]":
+    """Who, of those asked for (or everyone in the room), the acting person may
+    not work with, and why - the one agent gate (``agent_refusal``), asked
+    without spending an approval: their turn is the use."""
+    from src.services.authority.gates import agent_refusal
+
+    chair = chair_of(manager)
+    named = speakers if speakers else [p.name for p in session.conversation.agents]
+    closed: "dict[str, str]" = {}
+    for name in named:
+        agent = manager.registry.get(name)
+        if agent is None or agent.name == chair or agent.name in closed:
+            continue
+        refused = agent_refusal(agent.name, spend=False)
+        if refused:
+            closed[agent.name] = refused
+    return closed
 
 
 def round_order(manager: ManagerAgent, session: Session, discussion: Discussion) -> tuple[str, ...]:
@@ -247,6 +278,14 @@ def _speak(manager: ManagerAgent, name: str, task: Task) -> tuple[bool, str]:
     converse = getattr(agent, "general_conversation", None)
     if not callable(converse):
         return False, f"{agent.name} has no way to take part in a discussion."
+    # Final integrated review: the turn itself is the use - decided now, for
+    # whoever this request runs for, so access that ended since the discussion
+    # opened ends their part in it.
+    from src.services.authority.gates import agent_refusal
+
+    refused = agent_refusal(agent.name)
+    if refused:
+        return False, refused
     result = converse(task)
     text = (result.output or result.error or "").strip()
     if result.succeeded and text:
@@ -351,9 +390,10 @@ def act_on(manager: ManagerAgent, session: Session, request: dict) -> dict:
                 manager, session, str(request.get("subject") or ""),
                 speakers=request.get("with") or None,
             )
+            closed = not_open_to_person(manager, session, request.get("with") or None)
             turns = run_round(manager, session, discussion)
-            note = f"No agent is registered as: {', '.join(unknown)}." if unknown else ""
-            return _report(action, discussion, turns, note=note)
+            notes = [f"No agent is registered as: {', '.join(unknown)}."] if unknown else []
+            return _report(action, discussion, turns, note=" ".join([*notes, *closed.values()]))
         if active is None:
             return {"action": action, "note": "No discussion is open in this conversation.", "turns": []}
         if action == "continue":

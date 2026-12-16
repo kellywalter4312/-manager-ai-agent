@@ -1184,7 +1184,21 @@ def bind_workspaces(runtime, manager) -> None:
         tools = manager.own_skills.tools if manager.own_skills is not None else None
         if tools is None or not tools.permits("workspace"):
             return None
-        return workspace_navigation_reply(task, agent_name, lambda arguments: tools.invoke("workspace", arguments))
+
+        def move(arguments):
+            # Phase 13 M2: this is the workspace_navigation capability reached
+            # through an agent's own route - the same person-authority check
+            # its own dispatch makes.
+            from src.agents.tools.tool import ToolResult
+            from src.manager.capabilities import WORKSPACE_NAVIGATION
+            from src.services.authority.gates import capability_authority
+
+            with capability_authority(WORKSPACE_NAVIGATION) as decision:
+                if not decision.allowed:
+                    return ToolResult.rejected("workspace", decision.reason)
+                return tools.invoke("workspace", arguments)
+
+        return workspace_navigation_reply(task, agent_name, move)
 
     manager.bind_workspaces(scope=lambda agent, names: workspace_refusal(agent, values(), names), navigation=navigate)
     runtime.artifacts.bind_creation_context(lambda owner: workspace_artifact_metadata(owner, values()))
@@ -1414,7 +1428,9 @@ def specialist_voice_handler(*, discover_voices, voice_facts, translate):
     voices and facts and the runtime's current translation - each read at the
     moment of asking. Built here, in the composition root, so a specialist
     holds only a callable and never imports the orchestrator's code."""
-    from src.manager.capabilities import CapabilityRequest, select_voice, select_voice_intent
+    from src.core.contracts import TaskResult
+    from src.manager.capabilities import SELECT_VOICE, CapabilityRequest, select_voice, select_voice_intent
+    from src.services.authority.gates import capability_authority
 
     def handle(agent, task):
         if not select_voice_intent(task):
@@ -1426,7 +1442,12 @@ def specialist_voice_handler(*, discover_voices, voice_facts, translate):
             discover_voices=discover_voices, voice_facts=voice_facts,
             translate=translate() if callable(translate) else None,
         )
-        return select_voice(request)
+        # Phase 13 M2: an agent's own route to a capability makes the same
+        # person-authority check as the shared dispatch - never a way round it.
+        with capability_authority(SELECT_VOICE) as decision:
+            if not decision.allowed:
+                return TaskResult.failure(task, agent.name, decision.reason)
+            return select_voice(request)
 
     return handle
 
@@ -1443,28 +1464,30 @@ def specialist_recording_handler(*, recording_sessions):
     the page's own Start/Stop buttons. Built here, in the composition
     root, so a specialist holds only a callable and never imports the
     orchestrator's code."""
+    from src.core.contracts import TaskResult
     from src.manager.capabilities import (
+        CANCEL_RECORDING,
+        LIST_RECORDINGS,
+        START_RECORDING,
+        STOP_RECORDING,
         CapabilityRequest,
-        cancel_recording,
         cancel_recording_intent,
-        list_recordings,
         list_recordings_intent,
-        start_recording,
         start_recording_intent,
-        stop_recording,
         stop_recording_intent,
     )
+    from src.services.authority.gates import capability_authority
 
     def handle(agent, task):
         text = task.description
         if start_recording_intent(text):
-            fn = start_recording
+            capability = START_RECORDING
         elif stop_recording_intent(text):
-            fn = stop_recording
+            capability = STOP_RECORDING
         elif cancel_recording_intent(text):
-            fn = cancel_recording
+            capability = CANCEL_RECORDING
         elif list_recordings_intent(text):
-            fn = list_recordings
+            capability = LIST_RECORDINGS
         else:
             return None
         request = CapabilityRequest(
@@ -1472,7 +1495,11 @@ def specialist_recording_handler(*, recording_sessions):
             own_capabilities=tuple(sorted(agent.spec.capabilities)),
             recall=agent.memory.recall, recording_sessions=recording_sessions,
         )
-        return fn(request)
+        # Phase 13 M2: the same person-authority check as the shared dispatch.
+        with capability_authority(capability) as decision:
+            if not decision.allowed:
+                return TaskResult.failure(task, agent.name, decision.reason)
+            return capability.handle(request)
 
     return handle
 
@@ -1717,6 +1744,8 @@ class SpecialistCapabilities:
             governance_log=getattr(skills, "_governance_log", None),
             assist=getattr(skills, "_assist", None),
             translate=translate,
+            # Phase 13 M2 review (R1): what a named file is checked against.
+            artifacts=runtime.artifacts,
         )
 
     def __call__(self, agent, task):
@@ -1725,6 +1754,7 @@ class SpecialistCapabilities:
         from src.core.contracts import TaskResult
         from src.manager.guided_interaction import guided_interaction_response
         from src.services.memory.guidance import crisis_signal
+        from src.services.authority.gates import capability_authority, confirmation_authority
 
         config, live = self._live()
         if crisis_signal(task.description) and "personal_guidance" in live:
@@ -1761,7 +1791,15 @@ class SpecialistCapabilities:
                         "executed and nothing is pending any more.",
                     )
             if confirmation is not None or sessions.pending_clarification(agent.name) is not None:
-                resolved = guided_interaction_response(self.request_for(agent, task))
+                # Phase 13 M2 review (R7): a yes executes under the authority of
+                # the capability that raised the action, decided again now.
+                gate = (confirmation_authority(confirmation, live) if confirmation is not None
+                        else capability_authority(OPEN_CONVERSATION))
+                with gate as decision:
+                    if not decision.allowed:
+                        sessions.clear_confirmation(agent.name)
+                        return TaskResult.failure(task, agent.name, decision.reason)
+                    resolved = guided_interaction_response(self.request_for(agent, task))
                 if resolved is not None:
                     return resolved
         # A declared connection named in the request reaches the one governed
@@ -1795,7 +1833,12 @@ class SpecialistCapabilities:
             refusal = workspace_refusal(agent.name, config.values, (capability.name, *sorted(capability.capabilities)))
             if refusal:
                 return TaskResult.failure(task, agent.name, refusal)
-        return capability.handle(self.request_for(agent, task))
+        # Phase 13, second milestone: the same person-authority check the
+        # Manager's own dispatch makes - a specialist is never a way around it.
+        with capability_authority(capability) as decision:
+            if not decision.allowed:
+                return TaskResult.failure(task, agent.name, decision.reason)
+            return capability.handle(self.request_for(agent, task))
 
 
 def equip_specialist(agent, *, runtime, manager, channel=None) -> None:

@@ -25,6 +25,8 @@ _READS = frozenset({"destinations", "plan", "history", "rollback_plan"})
 
 
 class DeploymentTool(Tool):
+    administrative_changes = True
+
     def __init__(self, root: Any, artifacts: Any, connections: Any, *, owner_agent: str) -> None:
         self._deployments = Deployments(root, artifacts, connections)
         self._artifacts = artifacts

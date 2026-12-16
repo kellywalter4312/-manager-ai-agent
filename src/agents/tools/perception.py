@@ -72,14 +72,18 @@ class PerceptionTool(Tool):
                 return artifact, candidate.read_bytes(), kind
         raise PerceptionError(f"'{latest.title}' holds no picture or recording to look at")
 
-    @staticmethod
-    def _named_file(path: str) -> "tuple[None, bytes, str]":
+    def _named_file(self, path: str) -> "tuple[None, bytes, str]":
         """A picture or recording named by its path - the same reach
-        image_analysis and clip_video already have for a named file."""
+        image_analysis and clip_video already have for a named file, and the
+        same limit (Phase 13 M2 review, R1): for anyone but the owner, only an
+        artifact they may read."""
+        from src.services.artifacts.named_files import authorise_named_file
+
         candidate = Path(path)
         kind = _MEDIA_SUFFIXES.get(candidate.suffix.lower(), "")
         if not kind:
             raise PerceptionError(f"'{candidate.name}' is not a picture or recording I can look at")
+        candidate = authorise_named_file(candidate, self._store)
         if not candidate.is_file():
             raise PerceptionError(f"I couldn't find '{path}'")
         return None, candidate.read_bytes(), kind
@@ -97,7 +101,13 @@ class PerceptionTool(Tool):
         frames = frames_from_media(data, media_type, count=int(content.get("frames") or 24))
         report = analyse(frames, self._provider, source=source)
         recorded = 0
-        if self._ecosystem is not None:
+        # The observation store is the installation's. What is in a picture that
+        # belongs to someone else is theirs like the picture itself, so it is
+        # told to them and kept only in their own artifact (final integrated
+        # review) - the shared store would show it to everybody who may read
+        # observations, though none of them may open the picture.
+        private = bool(getattr(artifact, "person", "")) if artifact is not None else False
+        if self._ecosystem is not None and not private:
             policy = getattr(self._ecosystem, "sensitivity", None)
             level = policy.classify(source) if policy is not None else ""
             recorded = self._ecosystem.observe(observations_of(report, started=utc_now(), sensitivity=level))

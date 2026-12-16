@@ -18,6 +18,8 @@ _READS = frozenset({"rules", "classify"})
 
 
 class SensitivityTool(Tool):
+    administrative_changes = True
+
     def __init__(self, ecosystem: Any, *, owner_agent: str) -> None:
         self._policy = ecosystem.sensitivity
         self._owner_agent = owner_agent

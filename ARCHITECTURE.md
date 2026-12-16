@@ -13844,3 +13844,138 @@ has a room; resources that do not yet have an owning person (artifacts,
 projects, live views, recordings, devices, credentials, administration) remain
 the owner's. Giving them owners is the next milestone, after which members
 reach their own.
+
+
+---
+
+## 61. Phase 13, second milestone: ownership, delegated authority and authentication (2026-12-15, branch `phase13-ownership`)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P13-M2.)*
+
+**Owner-centred, not owner-only.** The installation's owner is Alfred's primary
+authority. Other people are served within boundaries the owner draws one thing
+at a time: an agent, a capability, a tool, an artifact, an account, a
+connection - each a *scope* (`src/services/authority/scope.py`), each granted
+with its operations, an optional expiry, an optional per-use approval and an
+optional minimum authentication strength. Nobody else administers; nobody
+inherits the owner's identity, memory or authority by being allowed one thing.
+
+**Six concepts, kept apart.** Recognising someone (a hint, never proof),
+authenticating them (methods that verify, with an assurance level), owning a
+resource (whose it is), authorizing an operation (what this person may do
+now), approving one use (the owner's yes) and the acting principal (whose
+authority a request runs under) each live in their own place. Proving who you
+are never decides what you may do; owning a thing is not being granted it, and
+using a thing under a grant never makes it yours.
+
+**One resolver, four boundaries.** Every decision is
+`Authority.decide(person, scope, operation)`, in one order: the owner; an
+active person; administration (never granted); the person's own resource;
+what is open by nature; a grant, its assurance, its approval; otherwise no.
+It is asked at the four places work can reach anything - handing work to an
+agent (`ManagerAgent.take_action`), running a capability (both dispatchers and
+every agent's own routes), invoking a tool (`ToolSet.invoke`) and touching a
+resource (the artifact store, the mailbox, each connection). Because the
+resources check themselves, a route nobody anticipated still meets the rule.
+
+**The authority travels with the request.** The door builds an
+`ActingContext` - the person, the authority deciding for them, the methods
+this request verified - and everything the request reaches reads it. A
+specialist working for a member works under the member's authority, so the
+specialist is never a way around it.
+
+**Capabilities say how open they are.** `ManagerCapability.person_access` is
+personal, resource, delegated or administrative, with a reason for anything
+but the default. The default is delegated: a capability added tomorrow is
+closed to everyone but the owner until someone decides otherwise.
+
+**Authentication is an open registry.** Methods declare their factor, the
+assurance they can confer and what they keep. Three are built; passkeys,
+device biometrics, face, voice, iris, behavioural signals, one-time codes and
+recovery codes are declared with what they need and where they are planned -
+extension points that cannot verify anything until built. Biometrics are
+planned through the person's own device, never collected here.
+
+**Growth without ceilings.** Nothing limits how many people or grants exist;
+records are read once per change and indexed; a sign-in hashes one code, not
+everyone's. Replacing the Brain provider - tested from Half Brain to the
+local model - leaves people, grants, owners and Alfred's identity as they were;
+the same holds by construction for the visual environment and every other
+provider, because people, grants and owners live in their own stores, not in
+any provider.
+
+### 61.1 Pre-merge review corrections (2026-12-15)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P13-M2, "Pre-merge review corrections".)*
+
+**Ownership, privacy, governance and access are four different things.** A
+resource is its person's (ownership); nobody else reads it by default, the
+owner included (privacy); the owner nevertheless governs every resource - sees
+that it exists, whose it is and its lifecycle, through a metadata-only
+inventory - and decides who may use the installation's own (governance); and
+reading someone else's contents is always an explicit, recorded act - a grant
+over the owner's own resources today, a person's consented share or a
+disclosed governance act in Milestone 3 (access). A grant therefore never
+reaches a resource another person owns.
+
+**A path is not a permission.** A granted capability says what work a person
+may have done, never which files they may open: a path a request names - from
+a person, a model, a specialist or a tool - opens, for anyone but the owner,
+only as an artifact that person may read, resolved to its one real file.
+
+**Deferred work carries its initiator.** Whatever runs later - the tick, a
+stream listener, a supervised task's checks - runs as the person who set it
+going, never as the owner in their place, and is re-checked every time; work
+that cannot yet carry its initiator's authority is the owner's alone until it
+can.
+
+**A yes is the second half of the act it answers.** It executes under the
+authority the act was raised under, decided again, for the person it was
+raised for - never under conversation's wider allowance, never reusable.
+
+**Resource-checked tools.** A tool whose every operation passes through a
+resource that checks the acting person's own grant (a guarded connection)
+needs no grant of its own; the resource decides, operation by operation.
+
+**Correction (final review, 2026-12-15).** "A path is not a permission" above
+was stated before it was wholly true: the media tool's composition and
+video-generation seed still opened any image or narration a request named,
+and its source resolver asked the filesystem whether a named path existed
+before authorising it. Both now go through the same helper as every other
+named-path route, and a review of every file read a request can reach found
+seven such places, all behind it - recorded in the ledger (P13-M2, "Final
+review corrections"). It is an inspection, not a guarantee: a future route
+that reads a named path has to use the helper, and nothing enforces that yet.
+A supervised task's manual check, like its ticks, now runs as whoever started
+the task.
+
+### 61.2 Final integrated review (2026-12-16)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P13-M2, "Final integrated review".)*
+
+**Asking is not using.** The resolver is asked twice as often as it is obeyed:
+routing looks for who could help, a page lists what may be opened, a
+confirmation checks before it offers. Only the use itself spends an approval,
+and only the use asks the owner for one (`decide(..., spend=, ask=)`).
+
+**Who set it going is stamped, never told.** Work that runs later takes its
+person from the request that declared it, not from what the request says about
+itself - and everything that work can do, its checks, its controls and what it
+proposes, runs as that person. (61.1's last correction covered only the checks;
+pause, resume, cancel and recover ran as whoever asked until this review.)
+
+**Telling is addressed.** Whose reading made a condition true is not whose
+condition it is. An event is said to, and asked of, the person it belongs to
+(`addressing`), and shown to nobody it does not concern (`may_see`).
+
+**Never granted means never.** A tool says when changing things through it is
+administration (`administrative_changes`), so the rule holds whichever route
+reaches the tool - a grant on it, or a capability granted for something else.
+
+**What is kept between people is facts, never permission.** A device's reading
+may be kept for a moment; a refusal, a pointed-at thing and what was seen in
+someone's private picture may not.
+
+**The page is told what the door does.** A member's page receives the list of
+closed routes from the gate's own rule and draws no control that needs one.
+It is courtesy, not security: the gate decides, whatever a page draws.

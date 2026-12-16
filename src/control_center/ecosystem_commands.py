@@ -197,6 +197,23 @@ ECOSYSTEM MECHANISMS (GM campaign)
                            code, shown once - confirmed, audited
   people code <id>         a new sign-in code; the old one stops working
   people revoke <id>       they can no longer sign in; their memories are kept
+  people grant <id> <kind>:<name> [operations] [for <n> minutes|hours|days]
+         [until <YYYY-MM-DD>] [with approval] [needs single|multi|phishing-resistant]
+                           delegate one thing - an agent (agent:<name>), a
+                           capability (capability:create_artifact), a tool, an
+                           artifact (artifact:<id> read,write), an account
+                           (account:mailbox read) or a connection
+                           (connection:<name> <operation>) - confirmed, audited
+  people grants [<id>]     what has been granted, and whether it still holds
+  people ungrant <grant>   end a grant now (its record stays)
+  people approvals         uses waiting for the owner's yes
+  people approve <request> | people deny <request>
+                           one use, within 15 minutes - never standing authority
+  people auth              how people prove who they are: the methods built
+                           here, those declared but not built, and recovery
+  people ownership         every kind of resource and who owns it
+  people resources [<id>]  what exists and whose - owner, kind, id, created,
+                           versions, size, lifecycle - never its contents
                            (the owner's alone; a member may talk, and keeps
                            their own memories, profile and room)
 """
@@ -283,6 +300,12 @@ def classify_mechanism_write(parts: "list[str]") -> "tuple[bool, str]":
         if sub == "code":
             return True, f"issue '{parts[2]}' a new sign-in code (the old one stops working)"
         return True, f"revoke '{parts[2]}' - they can no longer sign in; their memories are kept"
+    if verb == "people" and sub == "grant" and len(parts) >= 4:
+        return True, f"grant '{parts[2]}' {' '.join(parts[3:])}"
+    if verb == "people" and sub in ("ungrant", "approve", "deny") and len(parts) >= 3:
+        return True, {"ungrant": f"end the grant {parts[2]} now",
+                      "approve": f"approve the request {parts[2]} for one use",
+                      "deny": f"deny the request {parts[2]}"}[sub]
     if verb == "access" and sub == "device" and len(parts) >= 4 and parts[2].lower() in ("add", "revoke"):
         if parts[2].lower() == "add":
             scopes = parts[4] if len(parts) >= 5 else ""
@@ -322,7 +345,8 @@ def mechanism_write_succeeded(verb: str, text: str) -> bool:
     if verb == "access":
         return text.startswith(("Device token issued:", "Revoked the device"))
     if verb == "people":
-        return text.startswith(("Person added:", "Sign-in code issued:", "Revoked the person"))
+        return text.startswith(("Person added:", "Sign-in code issued:", "Revoked the person", "Granted:",
+                                "Grant ended:", "Approved:", "Denied:"))
     if verb == "supervise":
         return text.startswith(("Supervising:", "Task pause", "Task resume", "Task cancel", "Task recover",
                                 "Removed the task"))
@@ -476,7 +500,8 @@ def _run_people(runtime: Any, rest: str) -> str:
                     + (" - the owner's code is the served page's (serve_ui.py --new-access-code)"
                        if words[1] == OWNER else ""))
         code = store.issue_person_code(person.person_id)
-        return (f"Sign-in code issued: {person.person_id}'s earlier code no longer works.\n"
+        return (f"Sign-in code issued: {person.person_id}'s earlier code no longer works, and anywhere it was "
+                "signed in is signed out.\n"
                 f"  sign-in code (shown once): {code}")
     if action == "revoke" and len(words) >= 2:
         try:
@@ -486,7 +511,198 @@ def _run_people(runtime: Any, rest: str) -> str:
         store.revoke_person_code(words[1])
         return (f"Revoked the person '{words[1]}' - they can no longer sign in, and a session they have ends; "
                 "their memories are kept." if revoked else f"no active person '{words[1]}' to revoke")
-    return "use: people | people add <id> <Name> | people code <id> | people revoke <id>"
+    if action in ("grant", "grants", "ungrant", "approvals", "approve", "deny"):
+        return _run_grants(runtime, registry, action, words[1:])
+    if action in ("auth", "authentication"):
+        return _describe_authentication()
+    if action == "ownership":
+        return _describe_ownership()
+    if action in ("resources", "inventory"):
+        return _describe_resources(runtime, registry, words[1] if len(words) > 1 else "")
+    return ("use: people | people add <id> <Name> | people code <id> | people revoke <id> | "
+            "people grant <id> <kind>:<name> [operations] [for/until ...] [with approval] [needs ...] | "
+            "people grants [<id>] | people ungrant <grant> | people approvals | people approve|deny <request> | "
+            "people auth | people ownership")
+
+
+def _grant_terms(terms: "list[str]"):
+    """(operations, expires_at, requires_approval, min_assurance) from the words
+    after a grant's scope - ValueError for anything it cannot read."""
+    from datetime import datetime, time as _time, timedelta, timezone
+
+    operations: "list[str]" = []
+    expires = None
+    approval = False
+    assurance = "single"
+    units = {"minute": 60, "minutes": 60, "hour": 3600, "hours": 3600, "day": 86400, "days": 86400}
+    index = 0
+    while index < len(terms):
+        word = terms[index].lower()
+        if word == "for" and index + 2 < len(terms) and terms[index + 2].lower() in units:
+            expires = datetime.now(timezone.utc) + timedelta(seconds=int(terms[index + 1]) * units[terms[index + 2].lower()])
+            index += 3
+        elif word == "until" and index + 1 < len(terms):
+            day = datetime.fromisoformat(terms[index + 1])
+            if len(terms[index + 1]) <= 10:
+                day = datetime.combine(day.date(), _time(23, 59, 59))
+            expires = day if day.tzinfo else day.replace(tzinfo=timezone.utc)
+            index += 2
+        elif word == "with" and index + 1 < len(terms) and terms[index + 1].lower() == "approval":
+            approval = True
+            index += 2
+        elif word == "needs" and index + 1 < len(terms):
+            assurance = terms[index + 1]
+            index += 2
+        else:
+            operations.extend(o for o in word.split(",") if o)
+            index += 1
+    return tuple(operations), expires, approval, assurance
+
+
+def _run_grants(runtime: Any, registry: Any, action: str, args: "list[str]") -> str:
+    """The owner delegating one thing at a time, ending it, and answering the
+    approvals grants ask for (src/services/authority)."""
+    from src.services.authority import ApprovalBook, GrantError, GrantStore, Scope
+    from src.services.people import OWNER
+
+    settings = getattr(runtime, "settings", None)
+    grants = GrantStore(getattr(settings, "grants_path", "data/people/grants.json"))
+    approvals = ApprovalBook(getattr(settings, "approvals_path", "data/people/approvals.json"))
+    if action == "grants":
+        rows = grants.for_person(args[0]) if args else grants.all()
+        if not rows:
+            return ("GRANTS - none" + (f" for {args[0]}" if args else
+                    " yet - delegate one thing with: people grant <id> <kind>:<name> [operations]"))
+        return "\n".join(["GRANTS - what the owner has delegated, and whether it still holds"]
+                         + [f"  {grant.describe()}" for grant in rows])
+    if action == "grant":
+        if len(args) < 2:
+            return "use: people grant <id> <kind>:<name> [operations] [for <n> days] [until <date>] [with approval] [needs multi]"
+        person = registry.active(args[0])
+        if person is None or person.person_id == OWNER:
+            return f"nothing granted: no active person '{args[0]}' (the owner holds everything already)"
+        try:
+            scope = Scope.parse(args[1])
+            refusal = _not_the_owners_to_grant(runtime, scope)
+            if refusal:
+                return f"nothing granted: {refusal}"
+            operations, expires, approval, assurance = _grant_terms(args[2:])
+            grant = grants.grant(person.person_id, scope, operations, expires_at=expires,
+                                 requires_approval=approval, min_assurance=assurance)
+        except (ValueError, GrantError) as exc:
+            return f"nothing granted: {exc}"
+        how = {
+            "artifact": (" - your own artifacts only: a person's own are never covered by a grant"
+                         if scope.name == "*" else ""),
+            "connection": " - they ask for it in conversation; the connection checks this grant on every operation",
+            "account": " - checked wherever the account is reached, whichever agent or capability reads it",
+            "agent": " - they may talk with and hand work to this agent; what it does for them is checked as it runs",
+        }.get(scope.kind, "")
+        return f"Granted: {grant.describe()}{how}"
+    if action == "ungrant":
+        ended = grants.revoke(args[0]) if args else None
+        return f"Grant ended: {ended.describe()}" if ended is not None else (
+            f"no active grant '{args[0] if args else ''}' to end - see: people grants")
+    if action == "approvals":
+        waiting = approvals.pending()
+        if not waiting:
+            return "APPROVALS - nothing is waiting for you"
+        return "\n".join(["APPROVALS - uses waiting for your yes (people approve <request> | people deny <request>)"]
+                         + [f"  {request.describe()}" for request in waiting])
+    decided = (approvals.approve if action == "approve" else approvals.deny)(args[0]) if args else None
+    if decided is None:
+        return f"no waiting request '{args[0] if args else ''}' - see: people approvals"
+    if action == "approve":
+        return f"Approved: {decided.describe()} - good for one use, within 15 minutes"
+    return f"Denied: {decided.describe()}"
+
+
+def _not_the_owners_to_grant(runtime: Any, scope: Any) -> str:
+    """Why ``scope`` cannot be granted by the installation's owner, or '' -
+    Phase 13 M2 review (R3): a grant delegates the owner's own resources; an
+    artifact that is another person's own is theirs to share (Milestone 3),
+    and an id that names no artifact is refused rather than kept for later."""
+    from src.services.people import OWNER
+
+    if scope.kind != "artifact" or scope.name == "*":
+        return ""
+    store = getattr(runtime, "artifacts", None)
+    store = store.unscoped() if hasattr(store, "unscoped") else store
+    artifact = store.get(scope.name) if store is not None else None
+    if artifact is None:
+        return f"there is no artifact '{scope.name}'"
+    if (artifact.person or OWNER) != OWNER:
+        return (f"artifact {scope.name} is {artifact.person}'s own - a person's own things are theirs to share "
+                "(governed sharing is Milestone 3); a grant delegates only your own")
+    return ""
+
+
+def _describe_resources(runtime: Any, registry: Any, only: str) -> str:
+    """The owner's governance view (Phase 13 M2 review, G1): what exists and
+    whose, as metadata - never a title, a record or a byte of content."""
+    from src.services.audit.action_log import ActionLogEntry, record_action, utc_now
+    from src.services.authority.grants import GrantStore
+    from src.services.authority.inventory import (
+        ACTIVE, FUTURE_LIFECYCLE, artifact_entries, lifecycle_status, memory_counts, session_counts)
+    from src.services.people import OWNER
+
+    settings = getattr(runtime, "settings", None)
+    entries = artifact_entries(getattr(runtime, "artifacts", None), registry)
+    memories = memory_counts(getattr(settings, "memory_dir", None))
+    sessions = session_counts(getattr(settings, "sessions_dir", None))
+    grants = GrantStore(getattr(settings, "grants_path", "data/people/grants.json"))
+    people = [p.person_id for p in registry.all()]
+    for person in {e.owner for e in entries} | set(memories) | set(sessions):
+        if person not in people:
+            people.append(person)
+    if only:
+        people = [p for p in people if p == only]
+        if not people:
+            return f"no person '{only}' holds anything here"
+    lines = ["RESOURCES - what exists and whose: metadata only, never contents",
+             "  (a member's own things stay theirs; what becomes of them when someone leaves - "
+             f"{', '.join(FUTURE_LIFECYCLE)} - is decided in Milestone 3; until then they are held)"]
+    for person in people:
+        mine = [e for e in entries if e.owner == person]
+        size = sum(e.size_bytes or 0 for e in mine)
+        held = sum(1 for g in grants.for_person(person) if g.active()) if person != OWNER else 0
+        status = lifecycle_status(person, registry)
+        lines.append(f"  {person} ({status}): {len(mine)} artifact(s), {size:,} bytes; "
+                     f"{memories.get(person, 0)} memory record(s); {sessions.get(person, 0)} saved session(s)"
+                     + (f"; {held} active grant(s)" if person != OWNER else ""))
+        lines += [f"    {entry.describe()}" for entry in mine]
+    try:
+        record_action(ActionLogEntry(timestamp=utc_now().isoformat(), actor="owner",
+                                     capability="governance.inventory", succeeded=True))
+    except Exception:  # noqa: BLE001 - recording a look never stops it
+        pass
+    if all(e.status == ACTIVE for e in entries):
+        lines.append("  nothing is held for a person who has left")
+    return "\n".join(lines)
+
+
+def _describe_authentication() -> str:
+    from src.services.authentication import RECOVERY_TODAY, declared_methods
+
+    built = [m for m in declared_methods() if m.implemented]
+    declared = [m for m in declared_methods() if not m.implemented]
+    lines = ["AUTHENTICATION - how a person proves who they are (recognising someone is never proof)",
+             "  built here:"]
+    lines += [f"    {m.describe()}" for m in built]
+    lines.append("  declared, not built - extension points, never simulated:")
+    lines += [f"    {m.describe()}" for m in declared]
+    lines.append("  recovery today:")
+    lines += [f"    - {line}" for line in RECOVERY_TODAY]
+    return "\n".join(lines)
+
+
+def _describe_ownership() -> str:
+    from src.services.authority.ownership import RESOURCE_KINDS
+
+    lines = ["OWNERSHIP - every kind of resource, who owns it, and how anyone else is granted it",
+             "  (a record naming no person is the installation owner's; owning is not the same as being granted)"]
+    lines += [f"  {kind.describe()}" for kind in RESOURCE_KINDS.values()]
+    return "\n".join(lines)
 
 
 # -- GM-06 ---------------------------------------------------------------------

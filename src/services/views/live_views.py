@@ -262,17 +262,20 @@ def _group(widget, ctx: ViewContext) -> dict:
 
 def _events(widget, ctx: ViewContext) -> dict:
     limit = max(1, min(50, int(widget.get("limit") or 8)))
-    events = ctx.ecosystem.events.all()[-limit:]
+    from src.services.authority.initiator import may_see
+
+    events = [e for e in ctx.ecosystem.events.all() if may_see(e.initiator)][-limit:]
     return {"state": "ok" if events else "empty", "events": [
         {"at": e.fired_at, "text": e.detail, "label": e.label, "status": e.status} for e in reversed(events)
     ], **({} if events else {"note": "no condition has fired yet"})}
 
 
 def _look(widget, ctx: ViewContext) -> dict:
+    from src.services.authority.initiator import may_see
     from src.services.perception.frames import look_path
 
     watch = ctx.ecosystem.watches.get(str(widget["watch"]))
-    if watch is None:
+    if watch is None or not may_see(watch.initiator):
         return {"state": "empty", "note": f"there is no watch called '{widget['watch']}'"}
     path = look_path(ctx.ecosystem, watch.watch_id)
     result: dict = {"state": "empty", "entity": watch.entity}
@@ -296,14 +299,25 @@ def _reading(widget, ctx: ViewContext) -> dict:
         return {"state": "empty", "note": f"'{name}' is not a connection this system has now"}
     if connection.requires_confirmation_for(operation) or operation not in connection.supported_operations:
         return {"state": "empty", "note": f"'{operation}' on '{name}' is not a safe read, so a view never runs it"}
+    # Final integrated review: what is kept for a moment is the device's answer,
+    # never one person's permission. Whoever looks is asked about first, and a
+    # refusal is theirs alone - never kept, never shown to the next person.
+    refusal_for = getattr(connection, "refusal_for", None)
+    refused = refusal_for(operation, ask=False) if callable(refusal_for) else None
+    if refused:
+        return {"state": "error", "note": refused}
     key = (name, operation)
     with _LIVE_LOCK:
         cached = _LIVE_READS.get(key)
     if cached and time.monotonic() - cached[0] < MIN_LIVE_READ_SECONDS:
         return cached[1]
+    from src.providers.connection import ConnectionStatus
+
     result = connection.execute(operation)
     if not result.ok:
         answer = {"state": "error", "note": result.detail or result.status.value}
+        if result.status is ConnectionStatus.UNAUTHORIZED:
+            return answer
     elif result.data is not None:
         answer = {"state": "ok", "fields": dict(flatten(result.data)[:24]),
                   "at": (result.executed_at or ctx.now).isoformat()}

@@ -188,9 +188,10 @@ from scripts.exchange import (  # noqa: E402
     retain_for,
 )
 from src.control_center.ecosystem_commands import MECHANISM_VERBS  # noqa: E402
-from src.services.access.door import AccessStore, DoorGate, host_headers  # noqa: E402
+from src.services.access.door import AccessStore, DoorGate, host_headers, member_may  # noqa: E402
 from src.services.people import OWNER, PeopleRegistry, acting_person  # noqa: E402
 from src.services.people.acting import enter_acting, leave_acting  # noqa: E402
+from src.services.authority.resolver import Authority  # noqa: E402
 from src.services.audit.action_log import DEFAULT_ACTION_LOG_PATH, load_action_log, owner_state_writes  # noqa: E402
 from scripts.export_ui import render  # noqa: E402
 from src.config.settings import Settings  # noqa: E402
@@ -271,7 +272,11 @@ class LiveSystem:
     channel: Any
     conversation: Any
     centre: ControlCenter
-    lock: threading.Lock
+    # Re-entrant (final integrated review): a condition can become true *during*
+    # a turn - "keep an eye on the oven" takes a first reading - and is then
+    # said into the room by the very thread already holding this. With a plain
+    # lock that request waited for itself, for ever, and every later one too.
+    lock: "threading.RLock"
     # Phase 13: one room per person. ``conversation`` is the installation
     # owner's - the room this page has always had; anyone else signed in gets
     # their own, opened the first time they speak. Nothing one person says is
@@ -321,7 +326,7 @@ def build_live_system(settings: Settings) -> LiveSystem:
         channel=channel,
         conversation=conversation,
         centre=_governed_centre(runtime, manager),
-        lock=threading.Lock(),
+        lock=threading.RLock(),
     )
     # Phase 13: the Manager's and every specialist's reading of "this
     # conversation" is the acting person's room.
@@ -339,11 +344,12 @@ def _current_snapshot(system: LiveSystem) -> dict:
 
 def _member_view(data: dict) -> dict:
     """Phase 13: what a person other than the owner sees. Their own memories,
-    profile and room already are theirs; what is left out is what has no
-    person-level ownership yet - the artifacts, the Manager's activity history,
-    recordings and workspace panels - which are the owner's until they do."""
+    profile, room and - since the second milestone - artifacts already are
+    theirs (the artifact store shows each person their own and what was
+    granted). What is left out is what agents everyone shares hold: the
+    Manager's activity history, the shared recording session and workspace
+    panels, which stay the owner's."""
     data = dict(data)
-    data["artifacts"] = []
     history = data.get("history")
     if isinstance(history, dict):
         data["history"] = {**history, "events": [], "total_available": 0}
@@ -354,8 +360,50 @@ def _member_view(data: dict) -> dict:
     data["workspaces"] = [
         {**space, "panels": []} if isinstance(space, dict) else space for space in data.get("workspaces", ())
     ]
-    data["viewer"] = {"person": acting_person(), "scope": "member - resources without person ownership are the owner's"}
+    # Phase 13 M2 review (R5): nothing about the installation's equipment or
+    # operation - no tool names (which name the owner's connected devices and
+    # services), no capability-to-tool mapping, no provider details or
+    # warnings, no mailbox, account or heartbeat facts. A member keeps what
+    # they need: who the agents are, the Brain mode they are answered in, and
+    # the capability words they can ask for. Redacted by value, never by
+    # removing a key, so the page reads the same shape for everyone.
+    data["agents"] = [_member_agent(agent) if isinstance(agent, dict) else agent for agent in data["agents"]]
+    system = data.get("system")
+    if isinstance(system, dict):
+        data["system"] = {key: value if key in ("system_version", "timezone", "today") else _blank(value)
+                          for key, value in system.items()}
+    data["viewer"] = {"person": acting_person(), "closed": closed_to_members(),
+                      "scope": "member - your own things, and what the owner granted you"}
     return data
+
+
+def _blank(value: Any) -> Any:
+    """``value`` with nothing in it, its type kept - what a member's page reads
+    in place of the installation's own facts."""
+    if isinstance(value, dict):
+        return {key: _blank(inner) for key, inner in value.items()}
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, str):
+        return ""
+    if isinstance(value, (list, tuple)):
+        return []
+    return None
+
+
+def _member_agent(agent: dict) -> dict:
+    agent = dict(agent)
+    agent["tools"] = []
+    agent["capabilities"] = [
+        {**c, "tool": None} if isinstance(c, dict) else c for c in agent.get("capabilities", ())
+    ]
+    brain = agent.get("brain")
+    if isinstance(brain, dict):
+        agent["brain"] = {key: value if key in ("mode", "indicator", "verified") else _blank(value)
+                          for key, value in brain.items()}
+    return agent
 
 
 def route(path: str, system: LiveSystem) -> tuple[int, bytes, str]:
@@ -1799,13 +1847,19 @@ def route_command(
 
 
 def deliver_condition_event(system: LiveSystem, event) -> bool:
-    """GM-02: a condition that fired while the page is open is said into this
-    server's one room (``deliver_event`` in src/manager/proactive_conditions.py
-    owns how), under this server's one lock."""
+    """GM-02: a condition that fired while the page is open is said into the
+    room of the person it is for (``deliver_event`` in
+    src/manager/proactive_conditions.py owns how), under this server's one
+    lock. Final integrated review: *for* is whoever declared it - the owner's
+    condition made true by a member's reading is still the owner's to hear and
+    answer, and a member's task reports to the member."""
     from src.manager.proactive_conditions import deliver_event
+    from src.services.authority.initiator import addressing
 
-    return deliver_event(system.manager, system.room(), event,
-                         ecosystem=getattr(system.centre.runtime, "ecosystem", None), lock=system.lock)
+    runtime = system.centre.runtime
+    with addressing(event.initiator, getattr(runtime, "authority", None)):
+        return deliver_event(system.manager, system.room(), event,
+                             ecosystem=getattr(runtime, "ecosystem", None), lock=system.lock)
 
 
 def start_ecosystem_ticker(system: LiveSystem, *, interval: float = 15.0):
@@ -1867,6 +1921,42 @@ def guarded_handler(gate) -> "type[SnapshotHandler]":
     return type("GuardedSnapshotHandler", (SnapshotHandler,), {"gate": gate})
 
 
+# Every route this server takes a write on.
+POST_ROUTES: "tuple[str, ...]" = (
+    "/session",
+    "/session/end",
+    "/message",
+    "/avatar",
+    "/profile",
+    "/environment",
+    "/command",
+    "/experience",
+    "/workspace/enter",
+    "/workspace/select",
+    "/recording/started",
+    "/recording/save",
+    "/recording/cancel",
+    "/recording/failed",
+    "/recording/clear",
+    "/upload",
+    "/translate/text",
+    "/translate/speech",
+    "/speech",
+    "/input",
+)
+
+
+def closed_to_members() -> "list[str]":
+    """What this server does that only the owner may, by the gate's own rule
+    (``member_may``) - told to a member's page as ``viewer.closed`` so it draws
+    no control for any of it. The gate refuses them whatever a page draws."""
+    closed = [path.lstrip("/") for path in POST_ROUTES
+              if not path.startswith("/session") and not member_may("POST", path)]
+    if not member_may("GET", "/surface/"):
+        closed.append("surface")
+    return sorted(closed)
+
+
 def route_session_state(principal) -> tuple[int, bytes, str]:
     """`GET /session` - whether this request is signed in, and (for the
     owner's own page) the request token every write must carry. Readable only
@@ -1878,8 +1968,11 @@ def route_session_state(principal) -> tuple[int, bytes, str]:
         body = {"authenticated": True, "as": "owner", "csrf": principal.session.csrf}
     elif principal.session is not None:
         # Phase 13: a person other than the owner, signed in with their own code.
+        from src.services.authentication import assurance_for
+
         body = {"authenticated": True, "as": principal.kind, "person": principal.person,
-                "role": principal.role, "csrf": principal.session.csrf}
+                "role": principal.role, "assurance": assurance_for(principal.methods).label,
+                "csrf": principal.session.csrf}
     else:
         body = {"authenticated": True, "as": principal.kind, "name": principal.name,
                 "scopes": sorted(principal.scopes)}
@@ -1903,10 +1996,18 @@ class SnapshotHandler(BaseHTTPRequestHandler):
         verdict = gate.check(method, self.path, self.headers)
         if verdict.allowed:
             self._principal = verdict.principal
-            # Phase 13: everything this request reaches runs for its person -
-            # left again in finish(), however the request ends.
-            if self._principal is not None and getattr(self, "_acting_token", None) is None:
-                self._acting_token = enter_acting(self._principal.person)
+            # Phase 13: everything this request reaches runs for its person,
+            # under the authority that decides for them and with the methods
+            # this request proved itself by - left again in finish(), however
+            # the request ends. Entered afresh for every request, never carried
+            # from an earlier one on the same connection.
+            if self._principal is not None:
+                earlier = getattr(self, "_acting_token", None)
+                if earlier is not None:
+                    self._acting_token = None
+                    leave_acting(earlier)
+                self._acting_token = enter_acting(self._principal.person, authority=gate.authority,
+                                                  methods=self._principal.methods, via="served")
             return True
         self.close_connection = True
         if verdict.redirect:
@@ -1980,28 +2081,7 @@ class SnapshotHandler(BaseHTTPRequestHandler):
                       "application/json; charset=utf-8", headers=(("Set-Cookie", gate.session_cookie(session)),))
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib's naming, not ours to change
-        if self.path not in (
-            "/session",
-            "/session/end",
-            "/message",
-            "/avatar",
-            "/profile",
-            "/environment",
-            "/command",
-            "/experience",
-            "/workspace/enter",
-            "/workspace/select",
-            "/recording/started",
-            "/recording/save",
-            "/recording/cancel",
-            "/recording/failed",
-            "/recording/clear",
-            "/upload",
-            "/translate/text",
-            "/translate/speech",
-            "/speech",
-            "/input",
-        ):
+        if self.path not in POST_ROUTES:
             self._respond(404, b"not found", "text/plain; charset=utf-8")
             self._discard_unread_body()
             return
@@ -2156,7 +2236,8 @@ def build_door_gate(settings: Settings, *, host: str, port: int, https: bool = F
     with owner_state_writes("operator"):
         code = store.issue_owner_code() if (new_code or not store.has_owner_code()) else None
     gate = DoorGate(store=store, allowed_hosts=host_names_for(host, port, tls_hosts), secure=https,
-                    people=PeopleRegistry(settings.people_path, owner_profile_path=settings.profile_path))
+                    people=PeopleRegistry(settings.people_path, owner_profile_path=settings.profile_path),
+                    authority=Authority.from_settings(settings))
     return gate, code
 
 

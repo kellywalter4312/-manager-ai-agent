@@ -211,10 +211,12 @@ class ObservationTool(Tool):
         return {"removed": self._ecosystem.watches.remove(watch_id), "watch_id": slug(watch_id)}
 
     def _watches(self, content: dict) -> dict:
+        from src.services.authority.initiator import may_see
+
         state = self._ecosystem.watches.state()
         return {"watches": [
             {**w.to_dict(), "text": w.describe(), "state": state.get(w.watch_id, {})}
-            for w in self._ecosystem.watches.all()
+            for w in self._ecosystem.watches.all() if may_see(w.initiator)
         ]}
 
     def _listen(self, content: dict) -> dict:
@@ -270,19 +272,27 @@ class ObservationTool(Tool):
             raise ValueError(f"no watch called '{wanted}'")
         outcomes = []
         now = self._clock()
+        from src.services.authority.initiator import NotYours, acting_for, may_act_on
+        from src.services.automation.tick import _authority, hand_over_frames
+
+        if wanted and not may_act_on(watches[0].initiator):
+            raise NotYours(f"the watch '{wanted}'")
         for watch in watches:
             if not watch.enabled and not wanted:
+                continue
+            # Phase 13 M2 review (R2): a member samples only their own watches;
+            # every watch is read as whoever set it going.
+            if not may_act_on(watch.initiator):
                 continue
             connection = self._connections.get(watch.connection) if self._connections is not None else None
             if connection is not None and connection.name != watch.connection:
                 connection = None
-            outcome = sample(watch, connection, self._ecosystem.observe, now=now)
-            registry.note(outcome, now)
-            # The same hand-over the tick performs - a watch's frames reach
-            # what it declared (perception) however the read was triggered.
-            from src.services.automation.tick import hand_over_frames
-
-            handed = hand_over_frames(watch, self._ecosystem, list(outcome.frames))
+            with acting_for(watch.initiator, _authority(self._ecosystem)):
+                outcome = sample(watch, connection, self._ecosystem.observe, now=now)
+                registry.note(outcome, now)
+                # The same hand-over the tick performs - a watch's frames reach
+                # what it declared (perception) however the read was triggered.
+                handed = hand_over_frames(watch, self._ecosystem, list(outcome.frames))
             outcomes.append({"watch_id": outcome.watch_id, "ok": outcome.ok, "recorded": outcome.recorded,
                              "detail": outcome.detail + (f"; {handed}" if handed else ""),
                              "frames": len(outcome.frames)})

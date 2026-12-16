@@ -34,6 +34,8 @@ _READS = frozenset({"operators", "conditions", "events"})
 
 
 class AutomationTool(Tool):
+    administrative_changes = True
+
     def __init__(self, ecosystem: Any, connections: Any, *, owner_agent: str,
                  clock: "Callable[[], Any]" = utc_now) -> None:
         self._ecosystem = ecosystem
@@ -134,7 +136,9 @@ class AutomationTool(Tool):
         return {"fired": [e.to_dict() for e in fired]}
 
     def _events(self, content: dict) -> dict:
-        events = self._ecosystem.events.all()
+        from src.services.authority.initiator import may_see
+
+        events = [e for e in self._ecosystem.events.all() if may_see(e.initiator)]
         if content.get("pending_only"):
             events = [e for e in events if e.status in ("new", "proposed")]
         limit = int(content.get("limit") or 20)
@@ -158,7 +162,12 @@ class AutomationTool(Tool):
         return {"event": event.to_dict()}
 
     def _approve(self, content: dict) -> dict:
-        """Run a proposed action - only after the person confirmed it."""
+        """Run a proposed action - only after the person confirmed it. What a
+        task someone else started proposes runs as them (final integrated
+        review): the owner's yes here never lends it the owner's authority."""
+        from src.services.authority.initiator import acting_for
+        from src.services.automation.tick import _authority
+
         event = self._ecosystem.events.get(str(content.get("event_id") or ""))
         if event is None:
             raise ValueError(f"no event called '{content.get('event_id')}'")
@@ -170,7 +179,8 @@ class AutomationTool(Tool):
         if connection is None or connection.name != event.action["connection"]:
             self._resolve(event.event_id, "failed", f"'{event.action['connection']}' is not connected now")
             raise ValueError(f"'{event.action['connection']}' is not a connection this system has now")
-        result = connection.execute(event.action["operation"], **dict(event.action.get("params") or {}))
+        with acting_for(event.initiator, _authority(self._ecosystem)):
+            result = connection.execute(event.action["operation"], **dict(event.action.get("params") or {}))
         if not result.ok:
             self._resolve(event.event_id, "failed", result.detail or result.status.value)
             return {"executed": False, "detail": result.detail or result.status.value}

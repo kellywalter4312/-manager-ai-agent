@@ -107,33 +107,49 @@ class TranslationDisplay:
     """The live display surface a translation can be routed to - the latest
     lines, read by the page, the Control Center, or any connected screen that
     polls the snapshot. In-process and thread-safe; it holds what was last
-    shown, never a history store."""
+    shown, never a history store.
+
+    Phase 13 M2 review (R4): one panel per person. What is heard and
+    translated for one person - the owner's live interpretation, a member's
+    translated recording - is published to, and read back from, the acting
+    person's own panel only, so it never appears on anyone else's page. The
+    owner's panel is the display as it always was."""
 
     def __init__(self, keep: int = 12) -> None:
         self._keep = keep
         self._lock = threading.Lock()
-        self._lines: "list[dict]" = []
-        self._source = ""
-        self._target = ""
-        self._updated = ""
+        self._panels: "dict[str, dict]" = {}
+
+    @staticmethod
+    def _person() -> str:
+        from src.services.people.acting import acting_person
+
+        return acting_person()
+
+    def _panel(self, person: str) -> dict:
+        return self._panels.setdefault(person, {"lines": [], "source": "", "target": "", "updated": ""})
 
     def publish(self, lines: "Sequence[TimedLine]", *, source: str, target: str, origin: str = "") -> None:
         with self._lock:
+            panel = self._panel(self._person())
             for line in lines:
-                self._lines.append({"heard": line.heard, "text": line.text, "start": line.start_seconds,
-                                    "end": line.end_seconds, "origin": origin})
-            self._lines = self._lines[-self._keep:]
-            self._source, self._target = source, target
-            self._updated = datetime.now(timezone.utc).isoformat()
+                panel["lines"].append({"heard": line.heard, "text": line.text, "start": line.start_seconds,
+                                       "end": line.end_seconds, "origin": origin})
+            panel["lines"] = panel["lines"][-self._keep:]
+            panel["source"], panel["target"] = source, target
+            panel["updated"] = datetime.now(timezone.utc).isoformat()
 
     def clear(self) -> None:
         with self._lock:
-            self._lines = []
-            self._updated = datetime.now(timezone.utc).isoformat()
+            panel = self._panel(self._person())
+            panel["lines"] = []
+            panel["updated"] = datetime.now(timezone.utc).isoformat()
 
     def state(self) -> dict:
         with self._lock:
-            return {"source": self._source, "target": self._target, "updated": self._updated, "lines": list(self._lines)}
+            panel = self._panels.get(self._person()) or {"lines": [], "source": "", "target": "", "updated": ""}
+            return {"source": panel["source"], "target": panel["target"], "updated": panel["updated"],
+                    "lines": list(panel["lines"])}
 
 
 @dataclass

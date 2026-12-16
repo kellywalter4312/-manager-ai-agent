@@ -190,14 +190,21 @@ class TestTheSystemPerPerson:
         assert "Lisbon" in system.say("where does my sister live?").outcome
 
     def test_a_delegated_specialist_reaches_only_the_requesting_persons_data(self, tmp_path):
+        # Phase 13 M2: working with Arthur at all is now the owner's to grant
+        # (ledger P13-M2); granted, he still reaches only the asker's records.
+        from src.services.authority import Scope
         from src.services.people import acting_as
 
         system = System(tmp_path)
+        authority = system.runtime.authority
+        authority.people.add("ada", "Ada")
+        authority.grants.grant("ada", Scope("agent", "Arthur"), ("engage",))
         system.say("remember that my passport is in the blue folder")
         system.say("Arthur, remember that I prefer short emails")
-        with acting_as("ada"):
+        with acting_as("ada", authority=authority, methods=("access_code",)):
             about = system.say("Arthur, what do you remember about me?")
-            assert about.handled_by == "Arthur" and "passport" not in about.outcome
+            assert about.handled_by == "Arthur" and "working with Arthur" not in about.outcome   # he answered her
+            assert "passport" not in about.outcome
             assert "short emails" not in system.say("Arthur, what do you remember?").outcome
 
     def test_usermd_is_the_owners_profile_alone(self, tmp_path):
@@ -300,9 +307,13 @@ class TestTheDoorKnowsPeople:
         assert gate.check("POST", "/message", headers).allowed
         assert gate.check("GET", "/snapshot.json", headers).allowed
         for method, path in (("POST", "/command"), ("GET", "/actions"), ("GET", "/status"),
-                             ("GET", "/artifact/abc"), ("POST", "/upload"), ("GET", "/live.json")):
+                             ("GET", "/live.json"), ("POST", "/avatar"), ("POST", "/recording/save")):
             verdict = gate.check(method, path, headers)
             assert verdict.status == 403, (method, path)
+        # Phase 13 M2: artifacts are owned per person, so these routes are open
+        # and the artifact store decides which artifacts exist for her.
+        for method, path in (("GET", "/artifact/abc"), ("GET", "/project/abc/"), ("POST", "/upload")):
+            assert gate.check(method, path, headers).allowed, (method, path)
 
     def test_revoking_ends_the_code_and_the_session(self, tmp_path):
         gate, store, people = _gate(tmp_path)

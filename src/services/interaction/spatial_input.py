@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from src.services.declared_store import DeclaredDocument, slug
+from src.services.people.acting import acting_person
 
 FRAMES = ("ground", "geo", "image")
 REFERENT_SECONDS = 20.0
@@ -216,7 +217,9 @@ class SpatialInteraction:
         self.anchors = _Registry(root / "anchors.json", "anchors", Anchor, "name")
         self.bindings = _Registry(root / "input_bindings.json", "bindings", InputBinding, "binding_id")
         self._lock = threading.Lock()
-        self._referent: "tuple[str, float] | None" = None
+        # Final integrated review: kept per person. What the owner just pointed
+        # at is not what a member's "that" means - and not theirs to be told.
+        self._referents: "dict[str, tuple[str, float]]" = {}
 
     def anchor(self, name: str) -> "Anchor | None":
         wanted = slug(name)
@@ -235,13 +238,14 @@ class SpatialInteraction:
 
     def set_referent(self, name: str) -> None:
         with self._lock:
-            self._referent = (name, time.monotonic())
+            self._referents[acting_person()] = (name, time.monotonic())
 
     def referent(self) -> "str | None":
         with self._lock:
-            if self._referent is None or time.monotonic() - self._referent[1] > REFERENT_SECONDS:
+            held = self._referents.get(acting_person())
+            if held is None or time.monotonic() - held[1] > REFERENT_SECONDS:
                 return None
-            return self._referent[0]
+            return held[0]
 
     def resolve_deixis(self, words: str) -> str:
         """``words`` with a demonstrative ("turn that off", "what is this?")

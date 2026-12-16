@@ -56,6 +56,11 @@ class Watch:
     listen_seconds: int = 20
     # GM-03: what a frame arriving on this watch is handed to (e.g. "perception").
     frames_to: str = ""
+    # Phase 13 M2 review (R2): who set this watch going, when it was not the
+    # installation's owner - {"person", "methods", "at"}; empty (and absent from
+    # the file) for the owner. The tick reads the connection as this person,
+    # re-checked every time (src/services/authority/initiator.py).
+    initiator: "Mapping[str, Any]" = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for name in ("connection", "operation", "entity"):
@@ -84,6 +89,7 @@ class Watch:
             "keep": list(self.keep), "units": dict(self.units), "sensitivity": self.sensitivity,
             "mode": self.mode, "enabled": self.enabled, "declared_by": self.declared_by,
             "declared_at": self.declared_at, "listen_seconds": self.listen_seconds, "frames_to": self.frames_to,
+            **({"initiator": dict(self.initiator)} if self.initiator else {}),
         }
 
     @classmethod
@@ -97,6 +103,7 @@ class Watch:
             mode=str(data.get("mode", MODE_SAMPLE)), enabled=bool(data.get("enabled", True)),
             declared_by=str(data.get("declared_by", "")), declared_at=str(data.get("declared_at", "")),
             listen_seconds=int(data.get("listen_seconds", 20)), frames_to=str(data.get("frames_to", "")),
+            initiator=dict(data.get("initiator") or {}),
         )
 
 
@@ -163,6 +170,29 @@ class WatchRegistry:
         return [w for w in self.all() if w.connection == connection and w.operation == operation]
 
     def declare(self, watch: Watch) -> Watch:
+        """Keep ``watch``. Phase 13 M2 review (R2): a watch someone other than
+        the owner sets going records them as its initiator and needs, now, the
+        very grant its reads will need every time - and it never replaces a
+        watch someone else set going."""
+        from dataclasses import replace
+
+        from src.services.authority.gates import decide
+        from src.services.authority.initiator import NotYours, initiator_now, may_act_on
+        from src.services.authority.scope import Scope
+
+        existing = self.get(watch.watch_id)
+        if existing is not None and not may_act_on(existing.initiator):
+            raise NotYours(f"the watch '{existing.watch_id}'")
+        # Final integrated review: anyone but the owner is recorded as
+        # themselves whatever the given watch names. (The owner pausing a
+        # member's watch keeps it the member's.)
+        initiator = initiator_now()
+        if initiator:
+            decision = decide(Scope("connection", watch.connection), watch.operation, spend=False)
+            if not decision.allowed:
+                raise PermissionError(decision.reason)
+            watch = replace(watch, initiator=initiator)
+
         def change(items: list) -> Watch:
             items[:] = [item for item in items if item.get("watch_id") != watch.watch_id]
             items.append(watch.to_dict())
@@ -170,9 +200,13 @@ class WatchRegistry:
         return self._document.update(change)
 
     def remove(self, watch_id: str) -> bool:
+        from src.services.authority.initiator import NotYours, may_act_on
+
         target = self.get(watch_id)
         if target is None:
             return False
+        if not may_act_on(target.initiator):
+            raise NotYours(f"the watch '{target.watch_id}'")
 
         def change(items: list) -> bool:
             before = len(items)

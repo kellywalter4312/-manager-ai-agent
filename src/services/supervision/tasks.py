@@ -121,6 +121,10 @@ class SupervisedTask:
     progressed_at: str = ""
     recoveries: int = 0
     history: "tuple[dict, ...]" = ()
+    # Phase 13 M2 review (R2): who started it, when not the installation's
+    # owner - checked on the tick as that person (src/services/authority/
+    # initiator.py); empty, and absent from the file, for the owner.
+    initiator: "Mapping[str, Any]" = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not " ".join(str(self.title or "").split()):
@@ -153,7 +157,7 @@ class SupervisedTask:
                 "max_recoveries": self.max_recoveries, "state": self.state, "progress": self.progress,
                 "last_reading": dict(self.last_reading), "started_by": self.started_by, "started_at": self.started_at,
                 "checked_at": self.checked_at, "progressed_at": self.progressed_at, "recoveries": self.recoveries,
-                "history": list(self.history)[-40:]}
+                "history": list(self.history)[-40:], **({"initiator": dict(self.initiator)} if self.initiator else {})}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SupervisedTask":
@@ -166,7 +170,7 @@ class SupervisedTask:
                    last_reading=dict(data.get("last_reading") or {}), started_by=str(data.get("started_by") or ""),
                    started_at=str(data.get("started_at") or ""), checked_at=str(data.get("checked_at") or ""),
                    progressed_at=str(data.get("progressed_at") or ""), recoveries=int(data.get("recoveries") or 0),
-                   history=tuple(data.get("history") or ()))
+                   history=tuple(data.get("history") or ()), initiator=dict(data.get("initiator") or {}))
 
 
 class TaskRegistry:
@@ -183,8 +187,18 @@ class TaskRegistry:
         return found
 
     def get(self, reference: str) -> "SupervisedTask | None":
-        wanted = slug(reference)
-        return next((t for t in self.all() if t.task_id == reference or t.key == wanted), None)
+        """The task with this id, or this title. Two people may each have a
+        task by the same title: a title means the acting person's own first."""
+        from src.services.authority.initiator import initiator_person
+        from src.services.people.acting import acting_person
+
+        tasks, wanted = self.all(), slug(reference)
+        exact = next((t for t in tasks if t.task_id == reference), None)
+        if exact is not None:
+            return exact
+        named = [t for t in tasks if t.key == wanted]
+        person = acting_person()
+        return next((t for t in named if initiator_person(t.initiator) == person), named[0] if named else None)
 
     def put(self, task: SupervisedTask) -> SupervisedTask:
         def change(items: list) -> SupervisedTask:
@@ -194,9 +208,13 @@ class TaskRegistry:
         return self._document.update(change)
 
     def remove(self, reference: str) -> bool:
+        from src.services.authority.initiator import NotYours, may_act_on
+
         task = self.get(reference)
         if task is None:
             return False
+        if not may_act_on(task.initiator):
+            raise NotYours(f"the task '{task.title}'")
 
         def change(items: list) -> bool:
             items[:] = [i for i in items if i.get("task_id") != task.task_id]
@@ -245,7 +263,19 @@ class Supervisor:
     def start(self, task: SupervisedTask, *, by: str) -> "tuple[SupervisedTask, Any]":
         """Carry out a confirmed start: run the start operation, then begin
         supervising. A start the device refused leaves no running task."""
+        from src.services.authority.initiator import NotYours, initiator_now, initiator_person
+        from src.services.people.acting import acting_person
+
         self.validate(task)
+        # Phase 13 M2 review (R2): started as the acting person, and checked on
+        # the tick as them from now on. Final integrated review: whoever the
+        # given task *says* started it is never believed - the arguments may
+        # come from a member's request or a model - and an id already in use is
+        # never a way to take over a task someone else started.
+        taken = next((t for t in self.tasks.all() if t.task_id == task.task_id), None)
+        if taken is not None and initiator_person(taken.initiator) != acting_person():
+            raise NotYours(f"the task '{taken.title}'")
+        task = replace(task, initiator=initiator_now())
         at = _now()
         result = self._run(task, task.start["operation"], task.start.get("params") or {})
         if not result.ok:
@@ -261,10 +291,20 @@ class Supervisor:
 
     def control(self, reference: str, action: str, *, by: str) -> "tuple[SupervisedTask, Any]":
         """A confirmed pause / resume / cancel / recover, through the task's
-        own declared operation for it."""
+        own declared operation for it - run as whoever started the task, like
+        its checks (final integrated review). What a task's "resume" does was
+        chosen by its starter, so the owner asking for it must not lend it the
+        owner's authority: if the starter may no longer do it, it is refused
+        and the owner is told how to act on the device themselves."""
+        from src.services.authority.initiator import NotYours, acting_for, initiator_person, may_act_on
+        from src.services.automation.tick import _authority
+        from src.services.people.acting import acting_person
+
         task = self.tasks.get(reference)
         if task is None:
             raise ValueError(f"there is no supervised task called '{reference}'")
+        if not may_act_on(task.initiator):
+            raise NotYours(f"the task '{task.title}'")
         if action not in task.controls:
             offered = ", ".join(sorted(task.controls)) or "nothing"
             raise ValueError(f"'{task.title}' declares no way to {action} it (it can: {offered})")
@@ -273,7 +313,13 @@ class Supervisor:
                              "it needs a person to look at it")
         control = task.controls[action]
         at = _now()
-        result = self._run(task, control["operation"], control.get("params") or {})
+        with acting_for(task.initiator, _authority(self._ecosystem)):
+            result = self._run(task, control["operation"], control.get("params") or {})
+        starter = initiator_person(task.initiator)
+        if not result.ok and starter != acting_person() and self._starter_refused(task, control["operation"]):
+            result = replace(result, detail=(
+                f"it runs as {starter}, who started it and may not do that now - nothing was done. To act on the "
+                f"device yourself, use '{control['operation']}' on '{task.connection}'; the task can then be removed"))
         if not result.ok:
             noted = _note(task, f"{action} refused by the device: {result.detail or result.status.value}", at)
             self.tasks.put(noted)
@@ -285,6 +331,30 @@ class Supervisor:
         self.tasks.put(changed)
         self._observe(changed, at)
         return changed, result
+
+    def _starter_refused(self, task: SupervisedTask, operation: str) -> bool:
+        """Whether the task's starter's own authority (not the device) refuses
+        ``operation`` now. Asked only - nothing runs, no approval is spent."""
+        from src.services.authority.initiator import acting_for
+        from src.services.automation.tick import _authority
+
+        refusal_for = getattr(self._connection(task.connection), "refusal_for", None)
+        with acting_for(task.initiator, _authority(self._ecosystem)):
+            return bool(callable(refusal_for) and refusal_for(operation, ask=False))
+
+    def unfollowable(self, task: SupervisedTask) -> bool:
+        """Whether someone else started this task and may no longer even read
+        its state - so nothing is supervising it, and nothing could cancel it
+        as them."""
+        from src.services.authority.initiator import initiator_person
+        from src.services.people.person import OWNER
+
+        if initiator_person(task.initiator) == OWNER:
+            return False
+        try:
+            return self._starter_refused(task, task.status["operation"])
+        except ValueError:
+            return True
 
     def check(self, task: SupervisedTask, at: "datetime | None" = None) -> SupervisedTask:
         """Read the task's status now, observe it, and move its state - raising
@@ -391,17 +461,23 @@ class Supervisor:
             response="propose" if can_recover else "notify",
             action={"connection": task.connection, "operation": recover["operation"],
                     "params": dict(recover.get("params") or {}), "task": task.task_id} if can_recover else None,
-            status="proposed" if can_recover else "new",
+            status="proposed" if can_recover else "new", initiator=dict(task.initiator),
         )
         self._ecosystem.engine.publish(event)
 
 
 def supervision_step(ecosystem: Any, connections: Any, now: datetime) -> "str | None":
     """The tick step: check every running task that is due."""
+    from src.services.authority.initiator import acting_for
+    from src.services.automation.tick import _authority
+
     supervisor = Supervisor(ecosystem, connections)
     lines = []
     for task in supervisor.due(now):
-        checked = supervisor.check(task, now)
+        # Phase 13 M2 review (R2): checked as whoever started it - never the
+        # owner in their place.
+        with acting_for(task.initiator, _authority(ecosystem)):
+            checked = supervisor.check(task, now)
         progress = f" {checked.progress:.0%}" if checked.progress is not None else ""
         lines.append(f"{checked.title}: {checked.state}{progress}")
     return ("supervised: " + "; ".join(lines)) if lines else None

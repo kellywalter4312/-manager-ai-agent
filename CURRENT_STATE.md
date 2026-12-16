@@ -6,7 +6,41 @@ chronological, and the full requirement record is in `REQUIREMENT_LEDGER.md`.
 Where they and this file disagree about the present, this file was written
 last and from evidence re-checked on 2026-10-02.
 
-## 2026-12-15 - Phase 13, first milestone (branch `phase13-person`, read this first)
+## 2026-12-16 - Phase 13, second milestone: final integrated review (read this first)
+
+Milestone 2 is complete and, if you are reading this on `main`, merged there from `phase13-ownership`. The final
+review looked for indirect routes through the finished milestone and found fourteen defects, each reproduced, corrected
+and held by a regression test (ledger P13-M2, "Final integrated review"): most let one person's work, reading or room
+reach another's, one left approval-required connection grants unusable, and one - older, on `main` too - could freeze
+the served page. A member's page now draws only what the door opens to them, and every page has a sign-out.
+
+Verified on an isolated copy with synthetic people: Half Brain, the served page, background work, restart, and the
+local model. **Not verified**: Anthropic, OpenAI and xAI (no credentials; nothing was sent), a real Gmail account, real
+home devices, and any of it in production use. Milestone 3 (sharing, households, lifecycle) and Milestone 4 (stronger
+sign-in) are not started.
+
+## 2026-12-15 - Phase 13, second milestone (branch `phase13-ownership`)
+
+Milestone 1 is merged and pushed (`main` = `origin/main` = `fb97285`). On the
+local branch `phase13-ownership` - not pushed or merged - resources have
+owners and the owner delegates: artifacts are owned and seen per person; the
+owner grants a person one agent, capability, tool, artifact, account or
+connection at a time (`people grant`), optionally expiring, needing the owner's
+approval per use, or needing a stronger sign-in; the one resolver decides at
+the agent, capability, tool and resource boundaries, so a specialist is never a
+way around it. Authentication methods are an open registry (sign-in codes,
+device tokens and the local machine built; passkeys and biometrics declared,
+not built). Two Milestone 1 defects were found and fixed. Ledger P13-M2.
+
+The owner's pre-merge review of `5f69310` then found R1-R7 and G1 (named file paths, background work running
+as the owner, cross-person grants, two member-page leaks, connection tools and a member's own yes refused, and
+no owner view of members' resources); all are corrected in a second commit on the same branch, each held by a
+regression test, with condition watches and spatial bindings owner-only for now. Still not pushed or merged.
+An independent review of that commit then found the media tool's composition and video-generation seed still
+reading named files, and the supervision tool's manual check running as whoever asked; both are corrected in a
+third commit on the branch, with the stream listeners now tested. Ledger P13-M2, "Final review corrections".
+
+## 2026-12-15 - Phase 13, first milestone (branch `phase13-person`)
 
 The readiness repairs are merged and pushed (`main` = `origin/main` =
 `614a785`). On the local branch `phase13-person` - not pushed or merged - a

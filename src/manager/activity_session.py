@@ -255,6 +255,15 @@ class PendingConfirmation:
     steps: "tuple[dict, ...]" = ()
     mechanism: str = ""
     payload: "dict" = field(default_factory=dict)
+    # Phase 13, second milestone: the capability this was raised under, so a
+    # person's later "yes" executes it only while they still hold that
+    # capability (src/services/authority/gates.py::confirmation_refusal).
+    # Stamped by ``ActivitySessions.raise_confirmation``.
+    raised_under: str = ""
+    # Phase 13 M2 review (R7): the owner's approval the raising use was made
+    # under, when its grant asks for one - carried to this action's yes, and
+    # to nothing else.
+    raised_approval: str = ""
 
     def __post_init__(self) -> None:
         if not str(self.operation).strip():
@@ -323,67 +332,86 @@ class ActivitySessions:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        # Phase 13, second milestone: keyed per *person* as well as per agent
+        # (``_key``). A question Alfred put to one person - "send this? yes or
+        # no" - is answered only by that person: another person's "yes" never
+        # reaches it. The owner's keys are the agent keys they always were.
         self._clarifications: dict[str, PendingClarification] = {}
         self._activities: dict[str, GuidedActivityState] = {}
         self._confirmations: dict[str, PendingConfirmation] = {}
         self._corrections: dict[str, PendingCorrection] = {}
 
+    @staticmethod
+    def _key(agent_key: str) -> str:
+        from src.services.people.acting import acting_person
+        from src.services.people.person import OWNER
+
+        person = acting_person()
+        return str(agent_key) if person == OWNER else f"{person}\x1f{agent_key}"
+
     # -- pending clarification ------------------------------------------
 
     def pending_clarification(self, agent_key: str) -> PendingClarification | None:
         with self._lock:
-            return self._clarifications.get(str(agent_key))
+            return self._clarifications.get(self._key(agent_key))
 
     def raise_clarification(self, agent_key: str, clarification: PendingClarification) -> None:
         with self._lock:
-            self._clarifications[str(agent_key)] = clarification
+            self._clarifications[self._key(agent_key)] = clarification
 
     def clear_clarification(self, agent_key: str) -> None:
         with self._lock:
-            self._clarifications.pop(str(agent_key), None)
+            self._clarifications.pop(self._key(agent_key), None)
 
     # -- guided activity ---------------------------------------------------
 
     def activity(self, agent_key: str) -> GuidedActivityState | None:
         with self._lock:
-            return self._activities.get(str(agent_key))
+            return self._activities.get(self._key(agent_key))
 
     def start_activity(self, agent_key: str, state: GuidedActivityState) -> None:
         with self._lock:
-            self._activities[str(agent_key)] = state
+            self._activities[self._key(agent_key)] = state
 
     def end_activity(self, agent_key: str) -> GuidedActivityState | None:
         """Remove and return the session that was in progress, or None."""
         with self._lock:
-            return self._activities.pop(str(agent_key), None)
+            return self._activities.pop(self._key(agent_key), None)
 
     # -- pending consequential-action confirmation (Phase 4) --------------
 
     def pending_confirmation(self, agent_key: str) -> PendingConfirmation | None:
         with self._lock:
-            return self._confirmations.get(str(agent_key))
+            return self._confirmations.get(self._key(agent_key))
 
     def raise_confirmation(self, agent_key: str, confirmation: PendingConfirmation) -> None:
+        if not confirmation.raised_under:
+            from dataclasses import replace
+
+            from src.services.authority.gates import running_approval, running_capability
+
+            confirmation = replace(confirmation, raised_under=running_capability(),
+                                   raised_approval=running_approval())
         with self._lock:
-            self._confirmations[str(agent_key)] = confirmation
+            self._confirmations[self._key(agent_key)] = confirmation
 
     def clear_confirmation(self, agent_key: str) -> None:
         with self._lock:
-            self._confirmations.pop(str(agent_key), None)
+            self._confirmations.pop(self._key(agent_key), None)
 
     # -- pending ambiguous memory correction (Pre-Stage-9 Campaign 2) -----
 
     def pending_correction(self, agent_key: str) -> PendingCorrection | None:
         with self._lock:
-            return self._corrections.get(str(agent_key))
+            return self._corrections.get(self._key(agent_key))
 
     def raise_correction(self, agent_key: str, correction: PendingCorrection) -> None:
         with self._lock:
-            self._corrections[str(agent_key)] = correction
+            self._corrections[self._key(agent_key)] = correction
 
     def clear_correction(self, agent_key: str) -> None:
         with self._lock:
-            self._corrections.pop(str(agent_key), None)
+            self._corrections.pop(self._key(agent_key), None)
 
     def correction_reply_is_for_pending(self, agent_key: str, reply: str) -> bool:
         """Whether ``reply`` answers the pending correction question (chooses
@@ -405,7 +433,7 @@ class ActivitySessions:
         action's yes/no, an open correction question, or a guided activity's
         current question. Every one of those resolves against whatever remark
         arrives next, so nothing but the person may be allowed to send one."""
-        key = str(agent_key)
+        key = self._key(agent_key)
         with self._lock:
             return any(
                 key in store

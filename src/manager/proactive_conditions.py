@@ -54,6 +54,10 @@ def deliver_event(manager, conversation, event, *, ecosystem=None, lock=None) ->
                 description=(f"'{action['operation']}' on '{action['connection']}'{detail} will change something "
                              "on the real service. Proceed? (yes/no)"),
                 connection=action["connection"], params={k: str(v) for k, v in params.items()},
+                # Final integrated review: what raised it, named here - an event
+                # is not raised by whichever capability happened to be running,
+                # and a yes is only ever checked against what did raise it.
+                raised_under="supervised_task" if event.initiator else "condition_watch",
             ))
         conversation.say(Utterance(
             speaker=speaker, text=event_text(event),
@@ -69,11 +73,16 @@ def _condition_source(context: ProactiveContext) -> "list[ProactiveEvent]":
     settings = context.settings
     if settings is None or not getattr(settings, "ecosystem_dir", None):
         return []
+    from src.services.authority.initiator import initiator_person
     from src.services.automation.conditions import EventLog
+
+    def said(event) -> str:
+        # This pipeline tells the owner; an event of someone else's says whose.
+        return event_text(event) + (f" (started by {initiator_person(event.initiator)})" if event.initiator else "")
 
     return [
         ProactiveEvent(
-            event_type="condition", label=event_text(event),
+            event_type="condition", label=said(event),
             dedup_key=f"condition:{event.event_id}", source="condition",
         )
         for event in EventLog(Path(settings.ecosystem_dir)).pending()
