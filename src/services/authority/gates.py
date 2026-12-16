@@ -68,8 +68,11 @@ def running_approval() -> str:
 
 
 def decide(scope: Scope, operation: str = "use", *, resource_owner: "str | None" = None, personal: bool = False,
-           record: bool = True, continuing: bool = False) -> Decision:
-    """The acting person's authority for ``operation`` on ``scope``."""
+           record: bool = True, continuing: bool = False, spend: bool = True, ask: bool = True) -> Decision:
+    """The acting person's authority for ``operation`` on ``scope``.
+    ``spend``/``ask``: see ``Authority.decide`` - pass ``spend=False`` for any
+    question asked before the use it is about, or a one-use approval is gone
+    before the use happens."""
     context = acting_context()
     person = context.person
     if person == OWNER:
@@ -89,11 +92,11 @@ def decide(scope: Scope, operation: str = "use", *, resource_owner: "str | None"
         return Decision(False, DENIED, "You haven't been given access to that. The installation's owner can grant it.",
                         person, scope, operation)
     return authority.decide(person, scope, operation, methods=context.methods, resource_owner=resource_owner,
-                            personal=personal, record=record, continuing=continuing)
+                            personal=personal, record=record, continuing=continuing, spend=spend, ask=ask)
 
 
-def agent_refusal(agent_name: str, *, record: bool = True) -> "str | None":
-    decision = decide(Scope("agent", agent_name), "engage", record=record)
+def agent_refusal(agent_name: str, *, record: bool = True, spend: bool = True, ask: bool = True) -> "str | None":
+    decision = decide(Scope("agent", agent_name), "engage", record=record, spend=spend, ask=ask)
     return None if decision.allowed else decision.reason
 
 
@@ -164,8 +167,27 @@ def capability_refusal(capability: Any) -> "str | None":
         return None if decision.allowed else decision.reason
 
 
-def tool_refusal(tool_name: str, tool: Any = None) -> "str | None":
-    if acting_context().person == OWNER or _GRANTED_CAPABILITY.get():
+def _administrative(tool: Any, arguments: Any) -> bool:
+    """Whether this call changes something only the installation's owner may
+    (``Tool.administrative_changes``). A call that cannot say what it does is
+    treated as a change."""
+    if not getattr(tool, "administrative_changes", False):
+        return False
+    try:
+        return bool(tool.changes_state(dict(arguments or {})))
+    except Exception:  # noqa: BLE001 - fail closed
+        return True
+
+
+def tool_refusal(tool_name: str, tool: Any = None, arguments: Any = None) -> "str | None":
+    if acting_context().person == OWNER:
+        return None
+    # Final integrated review: what only the owner may administer stays the
+    # owner's whichever route reaches it - a grant on the tool, or a capability
+    # granted for something else, is not a way round "never granted".
+    if _administrative(tool, arguments):
+        return decide(Scope("admin", tool_name), "manage").reason
+    if _GRANTED_CAPABILITY.get():
         return None
     # Phase 13 M2 review (R6): a tool whose every operation goes through a
     # resource that checks the acting person's own grant (a guarded connection)

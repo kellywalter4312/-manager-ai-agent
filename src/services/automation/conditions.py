@@ -264,13 +264,17 @@ class Event:
     status: str = "new"          # new | delivered | proposed | approved | executed | dismissed | failed
     resolved_at: str = ""
     resolution: str = ""
+    # Final integrated review: whose event this is, when not the installation
+    # owner's (a supervised task someone else started) - who is told, and as
+    # whom what it proposes would run. Conditions are the owner's alone.
+    initiator: "Mapping[str, Any]" = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
             "event_id": self.event_id, "condition_id": self.condition_id, "label": self.label,
             "fired_at": self.fired_at, "value": self.value, "detail": self.detail, "response": self.response,
             "action": self.action, "status": self.status, "resolved_at": self.resolved_at,
-            "resolution": self.resolution,
+            "resolution": self.resolution, **({"initiator": dict(self.initiator)} if self.initiator else {}),
         }
 
     @classmethod
@@ -279,7 +283,7 @@ class Event:
             ("event_id", ""), ("condition_id", ""), ("label", ""), ("fired_at", ""), ("value", None),
             ("detail", ""), ("response", "notify"), ("action", None), ("status", "new"),
             ("resolved_at", ""), ("resolution", ""),
-        )})
+        )}, initiator=dict(data.get("initiator") or {}))
 
     def describe(self) -> str:
         when = self.fired_at[:16].replace("T", " ")

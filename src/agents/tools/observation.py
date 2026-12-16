@@ -211,10 +211,12 @@ class ObservationTool(Tool):
         return {"removed": self._ecosystem.watches.remove(watch_id), "watch_id": slug(watch_id)}
 
     def _watches(self, content: dict) -> dict:
+        from src.services.authority.initiator import may_see
+
         state = self._ecosystem.watches.state()
         return {"watches": [
             {**w.to_dict(), "text": w.describe(), "state": state.get(w.watch_id, {})}
-            for w in self._ecosystem.watches.all()
+            for w in self._ecosystem.watches.all() if may_see(w.initiator)
         ]}
 
     def _listen(self, content: dict) -> dict:

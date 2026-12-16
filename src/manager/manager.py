@@ -507,7 +507,9 @@ class ManagerAgent:
         # capability check says honestly what is and is not open to them.
         from src.services.authority.gates import agent_refusal
 
-        if agent_refusal(agent.name, record=False):
+        # Only a question about who could take it - never the use itself, so it
+        # spends no approval and asks the owner for none (``take_action`` does).
+        if agent_refusal(agent.name, record=False, spend=False, ask=False):
             return False
         handler = getattr(agent, "_capability_handler", None)
         unauthorised = getattr(handler, "unauthorised_reason", None)

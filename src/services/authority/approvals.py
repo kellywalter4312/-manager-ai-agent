@@ -132,6 +132,19 @@ class ApprovalBook:
     def deny(self, request_id: str) -> "ApprovalRequest | None":
         return self._decide(request_id, DENIED)
 
+    def ready(self, person: str, scope: Scope, operation: str) -> "ApprovalRequest | None":
+        """An approval ``consume`` would spend for this use now - looked at,
+        never spent. For a question asked before the use itself ("may they?",
+        before "Proceed?")."""
+        now = self._clock()
+        return next((r for r in self.all() if self._usable(r, person, scope, operation, now)), None)
+
+    @staticmethod
+    def _usable(request: ApprovalRequest, person: str, scope: Scope, operation: str, now: datetime) -> bool:
+        return bool(request.status == APPROVED and request.person == person and request.scope == str(scope)
+                    and request.operation == operation and request.valid_until
+                    and datetime.fromisoformat(request.valid_until) > now)
+
     def consume(self, person: str, scope: Scope, operation: str) -> "ApprovalRequest | None":
         """Use one approved, unexpired approval for exactly this use - then it
         is spent."""
@@ -139,9 +152,7 @@ class ApprovalBook:
             requests = self._load()
             now = self._clock()
             for index, request in enumerate(requests):
-                if (request.status == APPROVED and request.person == person and request.scope == str(scope)
-                        and request.operation == operation and request.valid_until
-                        and datetime.fromisoformat(request.valid_until) > now):
+                if self._usable(request, person, scope, operation, now):
                     used = replace(request, status=USED)
                     requests[index] = used
                     self._save(requests)

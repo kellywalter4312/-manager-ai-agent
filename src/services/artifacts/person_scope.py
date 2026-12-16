@@ -28,12 +28,24 @@ from typing import Any
 from src.services.artifacts.store import Artifact, ArtifactError, ArtifactStore
 from src.services.authority.gates import decide
 from src.services.authority.ownership import owner_of
+from src.services.authority.resolver import APPROVED
 from src.services.authority.scope import Scope
+from src.services.people.acting import acting_context
 
 
-def may(artifact: Artifact, operation: str = "read", *, record: bool = False) -> bool:
-    return decide(Scope("artifact", artifact.artifact_id), operation, resource_owner=owner_of(artifact),
-                  record=record).allowed
+def may(artifact: Artifact, operation: str = "read", *, record: bool = False, use: bool = True) -> bool:
+    """Whether the acting person may ``operation`` this artifact. ``use=False``
+    only looks - for a listing, or a check made before the use itself: it
+    neither spends the owner's one-use approval nor asks for one. A use that
+    was approved stays approved for the rest of the same request, which may
+    look an artifact up several times while doing one thing with it."""
+    opened = acting_context().opened
+    key = (artifact.artifact_id, operation)
+    decision = decide(Scope("artifact", artifact.artifact_id), operation, resource_owner=owner_of(artifact),
+                      record=record, continuing=key in opened, spend=use, ask=use)
+    if use and decision.allowed and decision.basis == APPROVED:
+        opened.add(key)
+    return decision.allowed
 
 
 class PersonScopedArtifacts:
@@ -54,7 +66,7 @@ class PersonScopedArtifacts:
         return self._visible(self._inner.get(artifact_id))
 
     def all(self) -> "tuple[Artifact, ...]":
-        return tuple(a for a in self._inner.all() if may(a))
+        return tuple(a for a in self._inner.all() if may(a, use=False))
 
     def find_latest(self, *, owner_agent: "str | None" = None, type: "str | None" = None) -> "Artifact | None":
         candidates = [a for a in self.all()
@@ -64,17 +76,33 @@ class PersonScopedArtifacts:
     def find_by_rendition_path(self, path: str) -> "Artifact | None":
         return self._visible(self._inner.find_by_rendition_path(path))
 
-    def revise(self, artifact_id: str, **changes: Any) -> Artifact:
+    def _require_write(self, artifact_id: str) -> "Artifact | None":
         existing = self._inner.get(artifact_id)
-        if existing is None or not may(existing):
+        if existing is None:
+            return None
+        if not may(existing):
             raise ArtifactError(f"no artifact found with id {artifact_id!r}")
         if not may(existing, "write", record=True):
             raise ArtifactError(f"'{existing.latest.title}' is not yours to change - "
                                 "its owner can grant you that")
+        return existing
+
+    def artifact_dir(self, artifact_id: str) -> Any:
+        """Where a version's files are written. Final integrated review: every
+        writer asks for this before it writes and calls ``revise`` after, so
+        the question "may they change it?" is asked here too - a refused change
+        used to leave its files in the other person's artifact folder. A new
+        artifact's id names nothing yet and needs no check."""
+        self._require_write(artifact_id)
+        return self._inner.artifact_dir(artifact_id)
+
+    def revise(self, artifact_id: str, **changes: Any) -> Artifact:
+        if self._require_write(artifact_id) is None:
+            raise ArtifactError(f"no artifact found with id {artifact_id!r}")
         return self._inner.revise(artifact_id, **changes)
 
     def __getattr__(self, name: str) -> Any:
-        # create, artifact_dir, bind_creation_context - creation is always the
+        # create, bind_creation_context - creation is always the
         # acting person's own (the store stamps it), so it needs no check.
         return getattr(self._inner, name)
 

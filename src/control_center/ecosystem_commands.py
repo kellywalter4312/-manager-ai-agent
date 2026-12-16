@@ -500,7 +500,8 @@ def _run_people(runtime: Any, rest: str) -> str:
                     + (" - the owner's code is the served page's (serve_ui.py --new-access-code)"
                        if words[1] == OWNER else ""))
         code = store.issue_person_code(person.person_id)
-        return (f"Sign-in code issued: {person.person_id}'s earlier code no longer works.\n"
+        return (f"Sign-in code issued: {person.person_id}'s earlier code no longer works, and anywhere it was "
+                "signed in is signed out.\n"
                 f"  sign-in code (shown once): {code}")
     if action == "revoke" and len(words) >= 2:
         try:

@@ -6,7 +6,20 @@ chronological, and the full requirement record is in `REQUIREMENT_LEDGER.md`.
 Where they and this file disagree about the present, this file was written
 last and from evidence re-checked on 2026-10-02.
 
-## 2026-12-15 - Phase 13, second milestone (branch `phase13-ownership`, read this first)
+## 2026-12-16 - Phase 13, second milestone: final integrated review (read this first)
+
+Milestone 2 is complete and, if you are reading this on `main`, merged there from `phase13-ownership`. The final
+review looked for indirect routes through the finished milestone and found fourteen defects, each reproduced, corrected
+and held by a regression test (ledger P13-M2, "Final integrated review"): most let one person's work, reading or room
+reach another's, one left approval-required connection grants unusable, and one - older, on `main` too - could freeze
+the served page. A member's page now draws only what the door opens to them, and every page has a sign-out.
+
+Verified on an isolated copy with synthetic people: Half Brain, the served page, background work, restart, and the
+local model. **Not verified**: Anthropic, OpenAI and xAI (no credentials; nothing was sent), a real Gmail account, real
+home devices, and any of it in production use. Milestone 3 (sharing, households, lifecycle) and Milestone 4 (stronger
+sign-in) are not started.
+
+## 2026-12-15 - Phase 13, second milestone (branch `phase13-ownership`)
 
 Milestone 1 is merged and pushed (`main` = `origin/main` = `fb97285`). On the
 local branch `phase13-ownership` - not pushed or merged - resources have

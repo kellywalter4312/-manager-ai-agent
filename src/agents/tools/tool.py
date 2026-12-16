@@ -321,6 +321,12 @@ class Tool(ABC):
     # tool needs no grant of its own. False for every other tool.
     resource_checked: bool = False
 
+    # Final integrated review: this tool's *changes* (``changes_state``) are
+    # administration - the installation owner's alone, whatever grant or
+    # capability another person reaches the tool through. Its reads follow the
+    # ordinary rules. Set on the tool of every administrative capability.
+    administrative_changes: bool = False
+
     @property
     @abstractmethod
     def spec(self) -> ToolSpec:

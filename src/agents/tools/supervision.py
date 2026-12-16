@@ -89,7 +89,13 @@ class SupervisionTool(Tool):
         return json.dumps(getattr(self, f"_{operation}")(content), default=str)
 
     def _tasks(self, content: dict) -> dict:
-        return {"tasks": [{**t.to_dict(), "text": t.describe()} for t in self._supervisor.tasks.all()]}
+        from src.services.authority.initiator import initiator_person, may_see
+        from src.services.people.acting import acting_person
+
+        # One's own first: where two people's tasks share a title, it means theirs.
+        tasks = sorted((t for t in self._supervisor.tasks.all() if may_see(t.initiator)),
+                       key=lambda t: initiator_person(t.initiator) != acting_person())
+        return {"tasks": [{**t.to_dict(), "text": t.describe()} for t in tasks]}
 
     def _plan(self, content: dict) -> dict:
         """A task as it would be started - nothing runs."""
@@ -149,7 +155,12 @@ class SupervisionTool(Tool):
         return {"task": checked.to_dict(), "text": checked.describe()}
 
     def _remove(self, content: dict) -> dict:
+        from src.services.people.acting import is_owner_acting
+
         task = self._supervisor.tasks.get(str(content.get("task") or ""))
-        if task is not None and task.state in ("running", "stalled", "paused"):
+        # A task whose starter may no longer read it is already unsupervised,
+        # and cannot be cancelled as them: the owner may clear it away.
+        abandoned = task is not None and is_owner_acting() and self._supervisor.unfollowable(task)
+        if task is not None and task.state in ("running", "stalled", "paused") and not abandoned:
             raise ValueError(f"'{task.title}' is still {task.state} - cancel it first, or it would run unsupervised")
-        return {"removed": self._supervisor.tasks.remove(str(content.get("task") or ""))}
+        return {"removed": self._supervisor.tasks.remove(task.task_id if task is not None else "")}

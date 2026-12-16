@@ -24,6 +24,8 @@ _READS = frozenset({"list", "referent"})
 
 
 class SpatialInteractionTool(Tool):
+    administrative_changes = True
+
     def __init__(self, ecosystem: Any, *, owner_agent: str) -> None:
         self._ecosystem = ecosystem
         self._owner_agent = owner_agent

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Iterable, Iterator
 
 from src.services.people.person import OWNER, PersonError, valid_person_id
@@ -44,6 +44,10 @@ class ActingContext:
     authority: Any = None
     methods: "tuple[str, ...]" = ()
     via: str = ""
+    # Final integrated review: the one-use approvals this request has already
+    # spent on a resource it may open more than once while it runs (an artifact
+    # is looked up, then read, then revised) - one request is one use.
+    opened: "set" = field(default_factory=set, compare=False, repr=False)
 
 
 _LOCAL = ActingContext(OWNER, methods=("local_process",), via="local")

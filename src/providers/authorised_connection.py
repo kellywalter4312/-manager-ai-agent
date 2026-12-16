@@ -38,14 +38,20 @@ class AuthorisedConnection:
     def unguarded(self) -> Connection:
         return self._inner
 
-    def refusal_for(self, operation: str) -> "str | None":
+    def refusal_for(self, operation: str, *, ask: bool = True) -> "str | None":
         """Why the acting person may not perform ``operation`` here, or None -
         asked before a confirmation is offered (Phase 13 M2 review), so nobody
-        is asked "Proceed?" about something they cannot do."""
-        decision = decide(Scope("connection", self._scope_name), operation)
+        is asked "Proceed?" about something they cannot do. Only a question:
+        an approval the owner gave for one use is left for that use (final
+        integrated review - asking used to spend it, so an operation granted
+        "with approval" could never actually run)."""
+        decision = decide(Scope("connection", self._scope_name), operation, spend=False, ask=ask)
         return None if decision.allowed else decision.reason
 
-    _refusal = refusal_for
+    def _refusal(self, operation: str) -> "str | None":
+        """The use itself: decided again, spending a one-use approval."""
+        decision = decide(Scope("connection", self._scope_name), operation)
+        return None if decision.allowed else decision.reason
 
     def execute(self, operation: str, **params: Any) -> ConnectionResult:
         refusal = self._refusal(operation)

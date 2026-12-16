@@ -13948,3 +13948,34 @@ review corrections"). It is an inspection, not a guarantee: a future route
 that reads a named path has to use the helper, and nothing enforces that yet.
 A supervised task's manual check, like its ticks, now runs as whoever started
 the task.
+
+### 61.2 Final integrated review (2026-12-16)
+
+*(Row-level record: `REQUIREMENT_LEDGER.md` P13-M2, "Final integrated review".)*
+
+**Asking is not using.** The resolver is asked twice as often as it is obeyed:
+routing looks for who could help, a page lists what may be opened, a
+confirmation checks before it offers. Only the use itself spends an approval,
+and only the use asks the owner for one (`decide(..., spend=, ask=)`).
+
+**Who set it going is stamped, never told.** Work that runs later takes its
+person from the request that declared it, not from what the request says about
+itself - and everything that work can do, its checks, its controls and what it
+proposes, runs as that person. (61.1's last correction covered only the checks;
+pause, resume, cancel and recover ran as whoever asked until this review.)
+
+**Telling is addressed.** Whose reading made a condition true is not whose
+condition it is. An event is said to, and asked of, the person it belongs to
+(`addressing`), and shown to nobody it does not concern (`may_see`).
+
+**Never granted means never.** A tool says when changing things through it is
+administration (`administrative_changes`), so the rule holds whichever route
+reaches the tool - a grant on it, or a capability granted for something else.
+
+**What is kept between people is facts, never permission.** A device's reading
+may be kept for a moment; a refusal, a pointed-at thing and what was seen in
+someone's private picture may not.
+
+**The page is told what the door does.** A member's page receives the list of
+closed routes from the gate's own rule and draws no control that needs one.
+It is courtesy, not security: the gate decides, whatever a page draws.

@@ -134,7 +134,11 @@ class Authority:
 
     def decide(self, person: str, scope: Scope, operation: str = "use", *, methods: Iterable[str] = (),
                resource_owner: "str | None" = None, personal: bool = False, record: bool = True,
-               continuing: bool = False) -> Decision:
+               continuing: bool = False, spend: bool = True, ask: bool = True) -> Decision:
+        """``spend=False``: a question about a use, not the use - an approval
+        waiting for it answers yes and stays unspent for the use itself.
+        ``ask=False``: do not put a request to the owner either (a listing, a
+        routing choice - nobody has tried to do anything)."""
         operation = str(operation or "use").strip().lower()
 
         def answer(allowed: bool, basis: str, reason: str, **extra: str) -> Decision:
@@ -191,10 +195,13 @@ class Authority:
         if self.approvals is None:
             return answer(False, APPROVAL, f"{_what(scope).capitalize()} needs the owner's approval each time, "
                                            "and approvals cannot be asked for here.", grant_id=grant.grant_id)
-        used = self.approvals.consume(person, scope, operation)
+        used = (self.approvals.consume if spend else self.approvals.ready)(person, scope, operation)
         if used is not None:
             return answer(True, APPROVED, "approved by the installation's owner for this use",
                           grant_id=grant.grant_id, approval_id=used.request_id)
+        if not ask:
+            return answer(False, APPROVAL, f"{_what(scope).capitalize()} needs the owner's approval each time.",
+                          grant_id=grant.grant_id)
         waiting = self.approvals.request(person, scope, operation, grant.grant_id)
         return answer(False, APPROVAL, f"{_what(scope).capitalize()} needs the owner's approval each time. "
                                        f"I've asked them (request {waiting.request_id}) - try again once they say yes.",

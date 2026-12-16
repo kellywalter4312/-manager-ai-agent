@@ -183,13 +183,15 @@ class WatchRegistry:
         existing = self.get(watch.watch_id)
         if existing is not None and not may_act_on(existing.initiator):
             raise NotYours(f"the watch '{existing.watch_id}'")
-        if not watch.initiator:
-            initiator = initiator_now()
-            if initiator:
-                decision = decide(Scope("connection", watch.connection), watch.operation)
-                if not decision.allowed:
-                    raise PermissionError(decision.reason)
-                watch = replace(watch, initiator=initiator)
+        # Final integrated review: anyone but the owner is recorded as
+        # themselves whatever the given watch names. (The owner pausing a
+        # member's watch keeps it the member's.)
+        initiator = initiator_now()
+        if initiator:
+            decision = decide(Scope("connection", watch.connection), watch.operation, spend=False)
+            if not decision.allowed:
+                raise PermissionError(decision.reason)
+            watch = replace(watch, initiator=initiator)
 
         def change(items: list) -> Watch:
             items[:] = [item for item in items if item.get("watch_id") != watch.watch_id]

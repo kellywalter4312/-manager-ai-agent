@@ -61,7 +61,8 @@ class SpeakerTool(Tool):
             artifact = self._owned(content.get("artifact_id"))
             return json.dumps({"artifact_id": artifact.artifact_id, "names": self._names.names(artifact.artifact_id)})
         if operation == "apply":
-            return json.dumps({"text": self._names.apply(str(content.get("artifact_id") or ""), str(content.get("text") or ""))})
+            artifact = self._owned(content.get("artifact_id"))               # whose voices they are is the recording's to tell
+            return json.dumps({"text": self._names.apply(artifact.artifact_id, str(content.get("text") or ""))})
         raise ValueError(f"unknown speakers operation {operation!r}; expected separate, name, names or apply")
 
     def _owned(self, artifact_id: Any):

@@ -188,7 +188,7 @@ from scripts.exchange import (  # noqa: E402
     retain_for,
 )
 from src.control_center.ecosystem_commands import MECHANISM_VERBS  # noqa: E402
-from src.services.access.door import AccessStore, DoorGate, host_headers  # noqa: E402
+from src.services.access.door import AccessStore, DoorGate, host_headers, member_may  # noqa: E402
 from src.services.people import OWNER, PeopleRegistry, acting_person  # noqa: E402
 from src.services.people.acting import enter_acting, leave_acting  # noqa: E402
 from src.services.authority.resolver import Authority  # noqa: E402
@@ -272,7 +272,11 @@ class LiveSystem:
     channel: Any
     conversation: Any
     centre: ControlCenter
-    lock: threading.Lock
+    # Re-entrant (final integrated review): a condition can become true *during*
+    # a turn - "keep an eye on the oven" takes a first reading - and is then
+    # said into the room by the very thread already holding this. With a plain
+    # lock that request waited for itself, for ever, and every later one too.
+    lock: "threading.RLock"
     # Phase 13: one room per person. ``conversation`` is the installation
     # owner's - the room this page has always had; anyone else signed in gets
     # their own, opened the first time they speak. Nothing one person says is
@@ -322,7 +326,7 @@ def build_live_system(settings: Settings) -> LiveSystem:
         channel=channel,
         conversation=conversation,
         centre=_governed_centre(runtime, manager),
-        lock=threading.Lock(),
+        lock=threading.RLock(),
     )
     # Phase 13: the Manager's and every specialist's reading of "this
     # conversation" is the acting person's room.
@@ -368,7 +372,7 @@ def _member_view(data: dict) -> dict:
     if isinstance(system, dict):
         data["system"] = {key: value if key in ("system_version", "timezone", "today") else _blank(value)
                           for key, value in system.items()}
-    data["viewer"] = {"person": acting_person(),
+    data["viewer"] = {"person": acting_person(), "closed": closed_to_members(),
                       "scope": "member - your own things, and what the owner granted you"}
     return data
 
@@ -1843,13 +1847,19 @@ def route_command(
 
 
 def deliver_condition_event(system: LiveSystem, event) -> bool:
-    """GM-02: a condition that fired while the page is open is said into this
-    server's one room (``deliver_event`` in src/manager/proactive_conditions.py
-    owns how), under this server's one lock."""
+    """GM-02: a condition that fired while the page is open is said into the
+    room of the person it is for (``deliver_event`` in
+    src/manager/proactive_conditions.py owns how), under this server's one
+    lock. Final integrated review: *for* is whoever declared it - the owner's
+    condition made true by a member's reading is still the owner's to hear and
+    answer, and a member's task reports to the member."""
     from src.manager.proactive_conditions import deliver_event
+    from src.services.authority.initiator import addressing
 
-    return deliver_event(system.manager, system.room(), event,
-                         ecosystem=getattr(system.centre.runtime, "ecosystem", None), lock=system.lock)
+    runtime = system.centre.runtime
+    with addressing(event.initiator, getattr(runtime, "authority", None)):
+        return deliver_event(system.manager, system.room(), event,
+                             ecosystem=getattr(runtime, "ecosystem", None), lock=system.lock)
 
 
 def start_ecosystem_ticker(system: LiveSystem, *, interval: float = 15.0):
@@ -1909,6 +1919,42 @@ def guarded_handler(gate) -> "type[SnapshotHandler]":
     (``src/services/access/door.py``, audit D7). A server built with the bare
     ``SnapshotHandler`` has no gate, and refuses every request."""
     return type("GuardedSnapshotHandler", (SnapshotHandler,), {"gate": gate})
+
+
+# Every route this server takes a write on.
+POST_ROUTES: "tuple[str, ...]" = (
+    "/session",
+    "/session/end",
+    "/message",
+    "/avatar",
+    "/profile",
+    "/environment",
+    "/command",
+    "/experience",
+    "/workspace/enter",
+    "/workspace/select",
+    "/recording/started",
+    "/recording/save",
+    "/recording/cancel",
+    "/recording/failed",
+    "/recording/clear",
+    "/upload",
+    "/translate/text",
+    "/translate/speech",
+    "/speech",
+    "/input",
+)
+
+
+def closed_to_members() -> "list[str]":
+    """What this server does that only the owner may, by the gate's own rule
+    (``member_may``) - told to a member's page as ``viewer.closed`` so it draws
+    no control for any of it. The gate refuses them whatever a page draws."""
+    closed = [path.lstrip("/") for path in POST_ROUTES
+              if not path.startswith("/session") and not member_may("POST", path)]
+    if not member_may("GET", "/surface/"):
+        closed.append("surface")
+    return sorted(closed)
 
 
 def route_session_state(principal) -> tuple[int, bytes, str]:
@@ -2035,28 +2081,7 @@ class SnapshotHandler(BaseHTTPRequestHandler):
                       "application/json; charset=utf-8", headers=(("Set-Cookie", gate.session_cookie(session)),))
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib's naming, not ours to change
-        if self.path not in (
-            "/session",
-            "/session/end",
-            "/message",
-            "/avatar",
-            "/profile",
-            "/environment",
-            "/command",
-            "/experience",
-            "/workspace/enter",
-            "/workspace/select",
-            "/recording/started",
-            "/recording/save",
-            "/recording/cancel",
-            "/recording/failed",
-            "/recording/clear",
-            "/upload",
-            "/translate/text",
-            "/translate/speech",
-            "/speech",
-            "/input",
-        ):
+        if self.path not in POST_ROUTES:
             self._respond(404, b"not found", "text/plain; charset=utf-8")
             self._discard_unread_body()
             return

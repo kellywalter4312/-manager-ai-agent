@@ -127,6 +127,7 @@
     border-radius:20px;padding:5px 11px;cursor:pointer;font-family:var(--mono);font-size:9.5px;
     letter-spacing:.12em;color:var(--ink-3)}
   .voice-toggle:hover{border-color:var(--edge-2)}
+  .voice-toggle[hidden],.interp button[hidden]{display:none}
   /* ---- the interpreter: live translation between two languages ---- */
   .interp{position:fixed;right:clamp(12px,2vw,28px);top:64px;width:min(420px,calc(100vw - 24px));
     max-height:calc(100vh - 90px);display:flex;flex-direction:column;gap:10px;padding:14px 16px;z-index:60;
@@ -990,6 +991,10 @@
         title="Translate - speak or type in one language and hear it in another">
         <span class="voice-dot"></span><span class="voice-label">TRANSLATE</span>
       </button>
+      <button class="voice-toggle idle" id="sign-out" type="button" hidden
+        title="Sign out - this browser forgets who is signed in">
+        <span class="voice-label">SIGN OUT</span>
+      </button>
       <div class="s" id="stamp">—</div>
     </div>
   </div>
@@ -1077,6 +1082,13 @@
   // here pretends to visualise it.
   // =====================================================================
   let S = null, focus = null, focusBody = null;
+  // Who this page is for (final integrated review, 2026-12-16). A person other
+  // than the installation's owner is told by the server which of its routes
+  // are closed to them (viewer.closed - the gate's own list, never one kept
+  // here), and this page draws no control that could only be refused. This is
+  // courtesy, not security: the gate refuses those routes whatever is drawn.
+  // The owner's page and the static export carry no viewer: everything is open.
+  const mayUse = route => !((S && S.viewer && S.viewer.closed) || []).includes(route);
   // Stage 17: an explicit agent choice for the composer - who the next
   // typed line is addressed to. Lives outside go()/V.room() so it
   // survives a re-render the same way focusBody already does; a name,
@@ -2131,8 +2143,8 @@
         ${surfaceScreens(a)}
         <div class="pair wide"><div class="k">Artifacts</div>
           <div class="v">${artifactsOf(a.name)}</div></div>
-        <div class="pair wide"><div class="k">Recording</div>
-          <div class="v">${recordingWidget(a)}</div></div>
+        ${mayUse("recording/save") ? `<div class="pair wide"><div class="k">Recording</div>
+          <div class="v">${recordingWidget(a)}</div></div>` : ""}
       </div>
     </div>`;
   };
@@ -2146,7 +2158,7 @@
   const surfaceOpen = new Map();
   function surfaceScreens(a){
     const kinds = ((a.interface && a.interface.implemented) || []).filter(k => !SURFACE_BUILT_IN.has(k));
-    if(!kinds.length || !LIVE) return "";
+    if(!kinds.length || !LIVE || !mayUse("surface")) return "";
     const open = surfaceOpen.get(a.name) || kinds[0];
     const key = a.name + "/" + open;
     const cached = surfaceCache.get(key);
@@ -2775,6 +2787,11 @@
     ["status","Environment","connections", "deep"],
     ["history","Activity","recorded",      "deep"]
   ];
+  // The server route a whole surface is about, when it is about one: without
+  // it there is nothing on that surface the person could use or be shown.
+  const MODE_NEEDS = {space: "workspace/enter", control: "command", workspace: "avatar",
+                      status: "command", history: "command"};
+  const modeOpen = key => !MODE_NEEDS[key] || mayUse(MODE_NEEDS[key]);
 
   const stage = document.getElementById("stage");
   const modes = document.getElementById("modes");
@@ -5123,6 +5140,7 @@
   }
 
   function go(key, agentName){
+    if(!modeOpen(key)) key = "agent";
     // The private interface is generic over an identity, so which agent
     // it is open FOR is state, resolved here - before V[key]() renders -
     // from whoever was asked for, else whoever was already open, else
@@ -5230,7 +5248,8 @@
   function renderChrome(){
     document.getElementById("crown-name").textContent = manager().name;
     document.getElementById("crown-sub").textContent =
-      `${S.agents.length} agent${S.agents.length===1?"":"s"} · ${readinessOf(manager().brain)}`;
+      `${S.agents.length} agent${S.agents.length===1?"":"s"} · ${readinessOf(manager().brain)}`
+      + (S.viewer && S.viewer.person ? ` · signed in as ${S.viewer.person}` : "");
     document.getElementById("stamp").textContent = "as of " + when(S.taken_at);
   }
 
@@ -6158,7 +6177,7 @@
       window.__alfredPresentedExperiences.add(exp.record_id);
       _showExperienceToast(exp);
       try{
-        await fetch("experience", {
+        if(mayUse("experience")) await fetch("experience", {
           method: "POST", headers: {"Content-Type": "application/json"},
           body: JSON.stringify({record_id: exp.record_id}),
         });
@@ -6256,6 +6275,7 @@
     const $ = id => document.getElementById(id);
     const status = $("interp-status"), selA = $("interp-a"), selB = $("interp-b");
     const live = $("interp-live"), turnsEl = $("interp-turns"), input = $("interp-text"), selVoice = $("interp-voice");
+    if(live) live.hidden = !mayUse("translate/speech");   // typed translation stays
     let stream = null, ctx = null, analyser = null, recorder = null;
 
     const info = () => (S && S.translation) || {available:false, languages:[]};
@@ -6598,6 +6618,7 @@
   } else {
     let deepStarted = false;
     MODES.forEach(([k,label,cap,tier])=>{
+      if(!modeOpen(k)) return;
       const b=document.createElement("button");
       // "tier-start" marks the one boundary between the product surfaces
       // and the deep ones, so the rule separating them is drawn once by
@@ -6611,6 +6632,17 @@
       modes.appendChild(b);
     });
     renderChrome();
+    const leave = document.getElementById("sign-out");
+    if(LIVE && leave){
+      // One browser may be shared by several people: leaving is a control, not
+      // a matter of finding the cookie. Ends the session on the server.
+      leave.hidden = false;
+      leave.addEventListener("click", async () => {
+        leave.disabled = true;
+        try{ await fetch("session/end", {method: "POST", body: "{}"}); }catch(e){ /* the sign-in page says if the server is gone */ }
+        window.location.assign("login");
+      });
+    }
     // The private agent interface is where a person starts, not the
     // system dashboard - the one change that decides what this product
     // is on the screen a person opens first. A remembered choice still

@@ -53,11 +53,36 @@ def may_act_on(initiator: "Mapping[str, Any] | None") -> bool:
     return person == OWNER or initiator_person(initiator) == person
 
 
+def may_see(initiator: "Mapping[str, Any] | None") -> bool:
+    """Whether deferred work with this initiator is the acting person's to be
+    shown: the owner sees what runs on the installation; anyone else sees their
+    own and the installation owner's (what a granted capability opens to them)
+    - never another member's, which is not the owner's to share (R3)."""
+    person = acting_context().person
+    return person == OWNER or initiator_person(initiator) in (OWNER, person)
+
+
 class NotYours(PermissionError):
     """Deferred work someone else set going - not the acting person's to change."""
 
     def __init__(self, what: str = "that") -> None:
         super().__init__(f"{what[:1].upper()}{what[1:]} was set going by someone else - it is not yours to change.")
+
+
+@contextmanager
+def addressing(initiator: "Mapping[str, Any] | None", authority: Any) -> Iterator[str]:
+    """Run the enclosed *telling* as the person it is for, whoever's reading
+    brought it about: their room, their pending question. Unlike ``acting_for``
+    this always changes to the owner for the owner's own - a member's watch can
+    be what makes the owner's condition true, and the owner is still the one to
+    be told and asked. For saying things only: nothing is executed in here."""
+    person = initiator_person(initiator)
+    if person != OWNER:
+        with acting_for(initiator, authority) as told:
+            yield told
+        return
+    with acting_as(OWNER, methods=("local_process",), via=BACKGROUND):
+        yield OWNER
 
 
 @contextmanager

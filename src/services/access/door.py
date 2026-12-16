@@ -102,7 +102,10 @@ MEMBER_PREFIXES: "tuple[tuple[str, str], ...]" = (
     ("GET", "/vendor/"), ("GET", "/artifact/"), ("GET", "/project/"))
 
 
-def _member_may(method: str, path: str) -> bool:
+def member_may(method: str, path: str) -> bool:
+    """Whether this route is open to someone signed in who is not the owner.
+    The one answer: the gate refuses by it, and the served page is told it, so
+    a member is never shown a control that could only be refused."""
     return (method, path) in MEMBER_ROUTES or any(
         method == m and path.startswith(prefix) for m, prefix in MEMBER_PREFIXES)
 
@@ -157,6 +160,7 @@ class AccessStore:
     def __init__(self, path: "str | Path") -> None:
         self._path = Path(path)
         self._lock = threading.Lock()
+        self._code_ids: "tuple[tuple[int, int], dict[str, str | None]] | None" = None
 
     @property
     def path(self) -> Path:
@@ -224,6 +228,25 @@ class AccessStore:
         """Which people (other than the owner) hold a working code - ids only."""
         with self._lock:
             return frozenset(self._load().get("people", {}))
+
+    def code_id(self, person_id: str) -> "str | None":
+        """Which issue of this person's code is the working one - an id that
+        changes every time a code is issued and is None when they hold none.
+        It is the code's salt, never anything a code could be found from. Asked
+        on every signed-in request, so the record is read again only when the
+        file has changed."""
+        try:
+            found = self._path.stat()
+        except FileNotFoundError:
+            return None
+        stamp = (found.st_mtime_ns, found.st_size)
+        with self._lock:
+            if self._code_ids is None or self._code_ids[0] != stamp:
+                data = self._load()
+                ids = {p: e.get("salt") for p, e in data.get("people", {}).items()}
+                ids[OWNER] = (data.get("owner") or {}).get("salt")
+                self._code_ids = (stamp, ids)
+            return self._code_ids[1].get(person_id)
 
     def revoke_person_code(self, person_id: str) -> bool:
         with self._lock:
@@ -332,6 +355,10 @@ class DoorSession:
     # Phase 13 M2: the authentication methods that opened it
     # (src/services/authentication) - a sign-in code, today.
     methods: "tuple[str, ...]" = ("access_code",)
+    # Final integrated review: which issue of their code opened it
+    # (``AccessStore.code_id``). A code is replaced because the old one is
+    # lost or known to someone else - so what it opened ends with it.
+    code_id: str = ""
 
 
 class SessionBook:
@@ -346,9 +373,10 @@ class SessionBook:
         self._sessions: "dict[str, DoorSession]" = {}
         self._lock = threading.Lock()
 
-    def open(self, person: str = OWNER, role: str = OWNER) -> DoorSession:
+    def open(self, person: str = OWNER, role: str = OWNER, code_id: str = "") -> DoorSession:
         now = self._clock()
-        session = DoorSession(secrets.token_urlsafe(32), secrets.token_urlsafe(32), now, now, person, role)
+        session = DoorSession(secrets.token_urlsafe(32), secrets.token_urlsafe(32), now, now, person, role,
+                              code_id=code_id)
         with self._lock:
             self._sessions[session.session_id] = session
         return session
@@ -544,7 +572,7 @@ class DoorGate:
                 return Verdict(False, 303, "sign in first", redirect="/login")
             return Verdict(False, 401, "sign in first")
 
-        if principal.role != OWNER and not _member_may(method, path_only):
+        if principal.role != OWNER and not member_may(method, path_only):
             return Verdict(False, 403, f"{method} {path_only} is not open to a {principal.role} yet")
 
         if method == "POST":
@@ -560,6 +588,10 @@ class DoorGate:
     def _session_principal(self, headers: Mapping[str, str]) -> "Principal | None":
         session = self.sessions.get(cookie_value(headers, SESSION_COOKIE))
         if session is None:
+            return None
+        if session.code_id and self.store.code_id(session.person) != session.code_id:
+            # The code that opened it was replaced or withdrawn since.
+            self.sessions.close(session.session_id)
             return None
         if session.person == OWNER:
             return Principal("owner", "owner", frozenset(DEVICE_SCOPES), session, methods=session.methods)
@@ -583,7 +615,7 @@ class DoorGate:
             self.throttle.failed(client)
             return Verdict(False, 401, "that access code is not right"), None
         self.throttle.succeeded(client)
-        session = self.sessions.open(person, role)
+        session = self.sessions.open(person, role, self.store.code_id(person) or "")
         if person == OWNER:
             return Verdict(True, principal=Principal("owner", "owner", frozenset(DEVICE_SCOPES), session,
                                                      methods=session.methods)), session
